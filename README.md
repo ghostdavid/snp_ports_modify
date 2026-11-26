@@ -10,17 +10,32 @@ Windows 中文图形工具：按关键词匹配 Touchstone 文件头中的端口
 
 ![主窗口：顶部选择执行程序，其下是三个功能区，底部为状态日志](docs/main-window.png)
 
-## 安装与启动
+## 从源码启动
 
-使用 Windows 目录版时，保留完整的 `spara_portcut_sigrity-v2.0.4` 文件夹，双击其中同名的 `.exe`；不要单独移动 EXE。目录版无需安装 Python。
-
-从源码启动时，使用 Windows 上包含 Tcl/Tk 的 Python 3.14。运行代码只使用 Python 标准库，无第三方 pip 运行依赖；`requirements.txt` 记录依赖边界。不要通过 pip 安装 `tkinter` 或用同名第三方包替代 Cadence 的 `curvedb`。
+使用 Windows 上包含 Tcl/Tk 的 Python 3.14。运行代码只使用 Python 标准库，无第三方 pip 运行依赖；`requirements.txt` 记录依赖边界。不要通过 pip 安装 `tkinter` 或用同名第三方包替代 Cadence 的 `curvedb`。
 
 在项目根目录运行：
 
 ```bat
 python -B main.py
 ```
+
+## 从源码打包
+
+在 Windows PowerShell 中进入项目根目录。首次打包时，用 Python 3.14 创建虚拟环境并安装构建依赖：
+
+```powershell
+py -3.14 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements-build.txt
+```
+
+环境准备好后，运行打包脚本：
+
+```powershell
+.\build.bat
+```
+
+打包结果生成在 `dist/` 下。重新打包会替换同名输出目录，请勿在其中存放个人文件。
 
 ## 使用方法
 
