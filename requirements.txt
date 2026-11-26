@@ -1,0 +1,2 @@
+# No third-party runtime packages. Python must include tkinter and Tcl/Tk.
+# curvedb is provided by the external Cadence/Clarity scripting environment.

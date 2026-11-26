@@ -1,0 +1,9 @@
+.venv/
+.idea/
+build/
+dist/
+__pycache__/
+*.py[cod]
+.verify/
+
+testdata
