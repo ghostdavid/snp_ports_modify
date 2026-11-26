@@ -27,7 +27,8 @@ def check(hr):
 
 def open_files(parent, title, directory, label, pattern, multiple=False, *, save_name=None):
     ole = c.windll.ole32
-    owner = int(str(parent.tk.call('wm', 'frame', parent._w)), 0)
+    window = parent.winfo_toplevel()
+    owner = int(str(window.tk.call('wm', 'frame', window._w)), 0)
     cls, iid = SAVE if save_name else OPEN
     with ExitStack() as stack:
         check(ole.CoInitializeEx(None, 2)); stack.callback(ole.CoUninitialize)

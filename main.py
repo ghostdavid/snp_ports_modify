@@ -3,7 +3,7 @@ import re
 import tempfile
 from dataclasses import dataclass, field
 from app_host import run_app
-from runtime_jobs import bin_dirs, default_exe
+from runtime_jobs import bin_dirs, default_exe, cleanup_command
 from math import isfinite
 import tkinter as tk
 from pathlib import Path
@@ -11,11 +11,11 @@ from tkinter import scrolledtext, ttk
 
 
 from windows_files import open_files
-from window_ui import center, prompt
+from window_ui import journal, prompt
 
 
-APP_TITLE = 'S参数端口裁剪工具 for Cadence Sigrity v2.0.7'
-APP_ID = 'spara_portcut_sigrity'
+APP_TITLE = 'S参数端口批处理 for Cadence Sigrity v3.1.4'
+APP_ID = 'spara_port_sigrity'
 PORT_STATES = ('Port', 'Open', 'Short', 'Port Ref Z')
 
 
@@ -38,13 +38,13 @@ class AppRoot(tk.Tk):
 
 
 class LogWindow:
-    def __init__(self, host, service, show_tool):
+    def __init__(self, host, service):
         self.service = service
-        self.root = tk.Toplevel(host)
+        self.root = host
         self.exe = tk.StringVar(self.root, default_exe())
         self.visible = tk.BooleanVar(self.root, False)
         self.auto_close = tk.BooleanVar(self.root, True)
-        self.root.title(APP_TITLE)
+        self.load_generation = 0
         self.root.columnconfigure(0, weight=1)
         self.root.rowconfigure(3, weight=1)
         self.csv_path = None
@@ -53,11 +53,9 @@ class LogWindow:
         buttons = ttk.Frame(self.root, padding=6)
         buttons.grid(row=1, column=0, sticky='ew')
         batch = ttk.LabelFrame(buttons, text='批量端口裁剪', padding=4)
-        tools = ttk.LabelFrame(buttons, text='小工具', padding=4)
         debug = ttk.LabelFrame(buttons, text='开发调试', padding=4)
-        for i, group in enumerate((batch, tools, debug)):
+        for i, group in enumerate((batch, debug)):
             group.grid(row=0, column=i, sticky='nsw', padx=3)
-        code_visible = tk.BooleanVar(self.root, False)
         options = ttk.Frame(debug)
         options.pack(anchor='w')
         actions = ttk.Frame(batch)
@@ -68,13 +66,6 @@ class LogWindow:
         self.run_button = ttk.Button(actions, text='开始运行', command=self.generate)
         if service.busy: self.run_button.configure(state='disabled')
         self.run_button.pack(side='left', padx=3)
-        ttk.Button(tools, text='S参数端口注释转换', command=show_tool).pack(side='left', padx=3)
-        readers = ttk.Frame(options)
-        readers.grid(row=1, column=0, sticky='w')
-        ttk.Label(readers, text='多线程数').pack(side='left')
-        count = ttk.Combobox(readers, values=list(range(1,33)), width=3, state='readonly')
-        count.set(service.limit); count.pack(side='left')
-        count.bind('<<ComboboxSelected>>', lambda e: setattr(service, 'limit', int(count.get())))
         program = ttk.Frame(self.root); program.grid(row=0, column=0, sticky='ew', padx=10, pady=(6,0))
         ttk.Button(program, text='选择Cadence执行程序', command=self.choose_exe).pack(side='left')
         entry = ttk.Entry(program, textvariable=self.exe)
@@ -130,31 +121,11 @@ class LogWindow:
                         command=lambda: close.configure(state='normal' if self.visible.get() else 'disabled')).grid(row=0,column=0,sticky='w')
         close = ttk.Checkbutton(options, text='自动关闭GUI', variable=self.auto_close, state='disabled')
         close.grid(row=0,column=1,sticky='w')
-        ttk.Checkbutton(options,text='显示传入指令',variable=code_visible).grid(row=1,column=1,sticky='w')
-        footer = ttk.LabelFrame(body, text='状态日志')
+        footer = ttk.Frame(body)
         body.add(footer, minsize=68, stretch='always')
-        footer.rowconfigure(0, weight=1); footer.columnconfigure(0, weight=1, uniform='journal')
-        # 日志文本框 (暗色主题，护眼且类似IDE)
-        self.log_text = scrolledtext.ScrolledText(
-            footer, height=5, width=1, wrap=tk.WORD, font=("Consolas", 9), bg="#1e1e1e", fg="#d4d4d4"
-        )
-        self.log_text.grid(row=0,column=0,sticky='nsew',padx=4,pady=4)
-        code_pane = ttk.Frame(footer)
-        self.code_text = scrolledtext.ScrolledText(code_pane,height=5,width=1,wrap='none',font=('Consolas',9),bg='#1e1e1e',fg='#d4d4d4',state='disabled')
-        code_scroll = ttk.Scrollbar(code_pane, orient='horizontal', command=self.code_text.xview)
-        self.code_text.configure(xscrollcommand=code_scroll.set)
-        code_scroll.pack(side='bottom', fill='x')
-        self.code_text.pack(fill='both', expand=True)
-        def layout(*_):
-            split = code_visible.get()
-            footer.columnconfigure(1,weight=int(split),uniform='journal' if split else '')
-            if split: code_pane.grid(row=0,column=1,sticky='nsew',padx=4,pady=4)
-            else: code_pane.grid_remove()
-        layout()
-        code_visible.trace_add('write', layout)
-        for label,var in [('显示传入指令',code_visible),('显示GUI',self.visible),('自动关闭GUI',self.auto_close),('关键词区分大小写',self.case_sensitive),('命中端口属性',self.hit),('未命中端口属性',self.miss)]:
+        self.log_text = journal(footer)
+        for label,var in [('显示GUI',self.visible),('自动关闭GUI',self.auto_close),('关键词区分大小写',self.case_sensitive),('命中端口属性',self.hit),('未命中端口属性',self.miss)]:
             var.trace_add('write',lambda *_, name=label,v=var: self.log(f'{name}：{v.get()}'))
-        count.bind('<<ComboboxSelected>>',lambda _: self.log(f'多线程数：{count.get()}'),add='+')
         self.log_text.configure(state=tk.DISABLED)
 
         # 日志颜色标签
@@ -170,14 +141,13 @@ class LogWindow:
         self.last_keywords = self.text()
         self.editor.bind('<FocusOut>',lambda _: self.record_keywords())
         self.log('就绪')
-        center(self.root, reference=(1340, 948), min_width=buttons.winfo_reqwidth())
 
     # ---------- 对外方法 ----------
     def log(self, msg, level='info'):
         self.service.record(msg,level)
 
     def display(self,msg,level):
-        box = self.code_text if level == 'code' else self.log_text
+        box = self.log_text
         box.configure(state='normal'); box.insert('end',msg+'\n',level); box.see('end'); box.configure(state='disabled')
 
     def set_status(self, text): self.log(text)
@@ -205,10 +175,20 @@ class LogWindow:
             path = Path(paths[0]).resolve(strict=True)
             if path.suffix.lower() != '.csv':
                 raise ValueError('请选择 CSV 文件')
-            text = '\n'.join(','.join(group) for group in parse_keywords(path.read_text(encoding='utf-8-sig')))
+            def read_csv(p):
+                return '\n'.join(','.join(group) for group in parse_keywords(p.read_text(encoding='utf-8-sig')))
+            self.csv_generation = getattr(self, 'csv_generation', 0) + 1
+            generation = self.csv_generation
+            def loaded(results):
+                if generation != self.csv_generation: return
+                if isinstance(results[0], Exception): self.set_status(f'加载失败：{results[0]}'); return
+                self.apply_csv(path, results[0])
+            self.service.batch(self.root, [path], read_csv, loaded, lambda _: None)
         except (ValueError, OSError) as e:
             self.set_status(f'加载失败：{e}')
             return
+
+    def apply_csv(self, path, text):
         if self.text() != self.baseline and not prompt(self.root, '加载CSV文件', '替换尚未保存的关键词？', '替换'):
             self.log('已取消替换关键词'); return
         self.last_keywords = text
@@ -238,18 +218,25 @@ class LogWindow:
             else:
                 checked_target(path, {path.parent})
             text = self.text()
-            temp = None
-            try:
-                with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8-sig', dir=path.parent, delete=False) as stream:
-                    temp = Path(stream.name)
-                    stream.writelines(','.join(group) + '\n' for group in parse_keywords(text))
-                    stream.flush(); os.fsync(stream.fileno())
-                os.replace(temp, path)
-            finally:
-                if temp is not None: temp.unlink(missing_ok=True)
-            self.csv_path, self.baseline = path, text
-            self.source.set(f'检索关键词：{path}')
-            self.set_status('已保存检索关键词')
+            if getattr(self, 'saving_csv', False): return
+            self.saving_csv = True
+            def write_csv(_):
+                temp = None
+                try:
+                    with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8-sig', dir=path.parent, delete=False) as stream:
+                        temp = Path(stream.name)
+                        stream.writelines(','.join(group) + '\n' for group in parse_keywords(text))
+                        stream.flush(); os.fsync(stream.fileno())
+                    os.replace(temp, path)
+                finally:
+                    if temp is not None: temp.unlink(missing_ok=True)
+            def saved(results):
+                self.saving_csv = False
+                if isinstance(results[0], Exception): self.set_status(f'保存失败：{results[0]}'); return
+                self.csv_path, self.baseline = path, text
+                self.source.set(f'检索关键词：{path}')
+                self.set_status('已保存检索关键词')
+            self.service.batch(self.root, [None], write_csv, saved, lambda _: None)
         except (ValueError, OSError) as e:
             self.set_status(f'保存失败：{e}')
 
@@ -265,6 +252,19 @@ class LogWindow:
         except (OSError, ValueError) as e:
             self.set_status(f'加载失败：{e}')
             return
+        self.load_generation += 1
+        generation = self.load_generation
+        def ready(results):
+            if generation != self.load_generation: return
+            accepted = []
+            for path, result in zip(files, results):
+                if isinstance(result, Exception): self.log(f'{path.name}：{result}', 'error')
+                else: accepted.append(path)
+            self.show_files(accepted)
+        self.show_files([])
+        self.service.batch(self.root, files, validated_scan, ready, self.set_status)
+
+    def show_files(self, files):
         self.sp_files = list(map(str, files))
         self.paths.delete(0, 'end')
         self.paths.insert('end', *(p.name for p in files))
@@ -350,6 +350,9 @@ def extract_ports_from_sp(sp_file_path):
                     continue
                 metadata = re.match(r'(?:Port\s+[0-9]+\s*=|GNDNET\b|NETSLIST\b|Layout Workbench Version:|Computer Host Name:|TouchstoneFormatFlag\s*=|\.|Generated from:|")', text)
                 if section == 'table' and text and not metadata:
+                    if text.count('::') != 1 or not text.partition('::')[0].strip():
+                        scan.errors.append(f'行 {line_no}：不是 Cadence 端口注释。')
+                        continue
                     scan.ports.append(PortRecord(len(scan.ports) + 1, text))
                     continue
                 if section == 'table':
@@ -416,28 +419,15 @@ def extract_ports_from_sp(sp_file_path):
     return scan
 
 
-def build_clarity_block(sp_path, keywords, output_dir, log, hit='Port', miss='Open', case_sensitive=False):
-    sp_filename = os.path.basename(sp_path)
-
-    base_match = re.search(r'\.s(\d+)p$', sp_filename, re.IGNORECASE)
-    if not base_match:
-        log(f"[跳过] {sp_filename}: 不是标准 Touchstone (.s*p) 格式。", 'skip')
-        return False
-
-    base_name = re.sub(r'\.s\d+p$', '', sp_filename, flags=re.IGNORECASE)
-
-    n = int(base_match.group(1))
-    if not n:
-        log(f'[跳过] {sp_filename}: 后缀端口数必须为正整数。', 'skip')
-        return False
+def validated_scan(sp_path):
+    match = re.fullmatch(r'\.s([0-9]+)p', Path(sp_path).suffix, re.I)
+    if not match or not (n := int(match[1])): raise ValueError('请选择 .sNp 文件')
     scan = extract_ports_from_sp(sp_path)
     ports = [record.name for record in scan.ports]
     if not scan.complete or not ports:
         scan.errors.append('未找到有明确边界的 Cadence 主表。')
     if n != len(ports):
         scan.errors.append('后缀与主表数不符。')
-    if len(set(ports)) != len(ports) or any(',' in p for p in ports):
-        scan.errors.append('完整名重复或含状态分隔符逗号，无法可靠指定缩减端口。')
     expected = n*n if scan.matrix == 'full' else n*(n+1)//2
     if scan.matrix not in ('full', 'upper', 'lower'):
         scan.errors.append('未知矩阵格式。')
@@ -453,14 +443,31 @@ def build_clarity_block(sp_path, keywords, output_dir, log, hit='Port', miss='Op
             scan.warnings.append('首频点缺失，无法核验；按端口主表匹配关键词。')
     elif not scan.uncertain_boundary and actual != expected:
         scan.errors.append('首频点元素数不符或数据截断。')
-    log(f'  后缀 {n}；主表已见 {len(ports)}；首频点复数预期 {expected}，实有 {actual if actual is not None else "未核验"}。', 'info')
-    for message in scan.warnings:
-        log(message, 'skip')
+    scan.warnings.insert(0, f'后缀 {n}；主表 {len(ports)}；首频点复数预期 {expected}，实有 {actual if actual is not None else "未核验"}。')
     if scan.errors:
-        log('[跳过] ' + ' '.join(scan.errors), 'skip')
+        raise ValueError(' '.join(scan.errors + scan.warnings[:1]))
+    return scan
+
+
+def build_clarity_block(sp_path, keywords, output_dir, log, hit='Port', miss='Open', case_sensitive=False):
+    sp_filename = os.path.basename(sp_path)
+
+    base_match = re.search(r'\.s(\d+)p$', sp_filename, re.IGNORECASE)
+    if not base_match:
+        log(f"[跳过] {sp_filename}: 不是标准 Touchstone (.s*p) 格式。", 'skip')
         return False
-    if actual is not None and not scan.uncertain_boundary:
-        log(f'已确认 {n} 端口（首频点核验）。', 'info')
+
+    base_name = re.sub(r'\.s\d+p$', '', sp_filename, flags=re.IGNORECASE)
+
+    n = int(base_match.group(1))
+    if not n:
+        log(f'[跳过] {sp_filename}: 后缀端口数必须为正整数。', 'skip')
+        return False
+    scan = validated_scan(sp_path)
+    ports = [record.name for record in scan.ports]
+    for message in scan.warnings: log(message, 'info')
+    if len(set(ports)) != n or any(',' in p for p in ports):
+        log('完整名重复或含逗号，无法可靠指定裁剪端口。', 'skip'); return False
 
     script_actions = []  # 存放交替的 reduction 和 save 代码
     saved_paths = []; network_paths = []
@@ -493,7 +500,7 @@ def build_clarity_block(sp_path, keywords, output_dir, log, hit='Port', miss='Op
 
         valid_reduction_count += 1
 
-        # 1. 生成矩阵缩减代码
+        # 1. 生成矩阵裁剪代码
         matrix_str = repr(port_status_list)
         reduction_code = f"network1.set_matrix_reduction({matrix_str})"
 
@@ -520,13 +527,13 @@ def build_clarity_block(sp_path, keywords, output_dir, log, hit='Port', miss='Op
         )
         save_code = f"curvedb.save_curve({save_dict_str})"
 
-        # 交替追加，确保先生效矩阵缩减，再保存文件
-        script_actions.append((f'{sp_filename}：缩减 {kw}',reduction_code))
+        # 交替追加，确保先生效矩阵裁剪，再保存文件
+        script_actions.append((f'{sp_filename}：裁剪 {kw}',reduction_code))
         script_actions.append((f'保存 {save_filename}',save_code))
         saved_paths.append(save_filepath); network_paths.append(network_filepath)
 
     if valid_reduction_count == 0:
-        log(f"[跳过] {sp_filename}: 端口共 {len(ports)} 个，没有命中且保留 Port 的有效缩减。", 'skip')
+        log(f"[跳过] {sp_filename}: 端口共 {len(ports)} 个，没有命中且保留 Port 的有效裁剪。", 'skip')
         return False
 
     # 拼接最终脚本
@@ -554,6 +561,9 @@ def run_main(win, sp_files, keywords, hit, miss):
     visible = win.visible.get(); close = visible and win.auto_close.get()
     service = win.service
     if service.busy: return
+    try: service.reserve(reads=sp_files)
+    except (OSError, ValueError) as exc:
+        win.set_status(str(exc)); return
     service.busy = True
     win.run_button.configure(state='disabled')
     win.set_status('正在读取 S 参数'); win.log(f'开始读取 {len(sp_files)} 个文件', 'step')
@@ -565,7 +575,7 @@ def run_main(win, sp_files, keywords, hit, miss):
     def report(text):
         win.log(text, 'error' if '失败' in text else 'step')
     def finish(_):
-        service.busy = False
+        service.release(); service.busy = False
         if service.viewer: service.viewer.run_button.configure(state='normal')
     def ready(results):
         try: prepare(results)
@@ -589,28 +599,27 @@ def run_main(win, sp_files, keywords, hit, miss):
                         raise ValueError(f'路径冲突：{target}（{claimed[key]} 与 {path}）；整批未启动')
                     claimed[key] = path
                 steps.extend(commands); cleanup.extend(sidecars)
+                for sidecar in sidecars:
+                    checked_target(sidecar, {Path(path).parent})
+                    steps.append((f'清理 {Path(sidecar).name}', cleanup_command(sidecar)))
         if not cleanup:
             report('没有有效裁剪，未启动 Cadence'); finish(None); return
-        for path in cleanup:
-            steps.append((f'清理 {Path(path).name}', f'try:\n    os.remove({path!r})\nexcept FileNotFoundError:\n    pass'))
-        lines = []; commands = []; total = len(steps)
-        def operation(command):
-            lines.append(command)
-            commands.append(command)
+        service.reserve(writes=[p for p in claimed if claimed[p] != '本批输入'])
+        lines = []; total = len(steps)
         for index,(label,command) in enumerate(steps):
             text = f'已完成 {index}/{total}，正在{label}'
             lines.append(f'_portcut_progress({text!r})')
-            operation(command)
+            lines.append(command)
         lines.append(f"_portcut_progress('已完成 {total}/{total}')")
         if close:
-            operation('try:\n    sigrity\nexcept NameError:\n    import sigrity')
+            lines.append('try:\n    sigrity\nexcept NameError:\n    import sigrity')
             lines.append("_portcut_progress('即将请求关闭过程 GUI')")
         if close:
             lines.append('_portcut_closing()')
-            operation('sigrity.exit(False)')
-        service.run_cadence(service.root, str(exe), visible, '\n'.join(lines), '\n'.join(commands), report, finish)
+            lines.append('sigrity.exit(False)')
+        service.run_cadence(service.root, str(exe), visible, '\n'.join(lines), report, finish)
     service.batch(service.root, sp_files, work, ready, win.set_status)
 
 
 if __name__ == '__main__':
-    run_app(AppRoot, LogWindow)
+    run_app(AppRoot, LogWindow, APP_TITLE, validated_scan, checked_target)

@@ -43,6 +43,19 @@ def execute_job(namespace):
         def message(kind, text):
             data = text.encode('utf-8', 'replace')[:32768]
             stream.sendall(kind + struct.pack('!I', len(data)) + data)
+        sequence = [0]
+        def call(name, action):
+            sequence[0] += 1
+            step = '\u6b65\u9aa4 %d %s' % (sequence[0], name)
+            message(b'P', step + ' \u5f00\u59cb')
+            try:
+                result = action()
+            except Exception as exc:
+                message(b'P', '%s \u8fd4\u56de\u5f02\u5e38 %s: %s' % (step, type(exc).__name__, exc))
+                raise
+            message(b'P', '%s \u8fd4\u56de %r' % (step, result))
+            return result
+        namespace['_portcut_call'] = call
         namespace['_portcut_progress'] = lambda text: message(b'P', text)
         namespace['_portcut_closing'] = lambda: stream.sendall(b'X')
         try:

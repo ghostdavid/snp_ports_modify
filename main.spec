@@ -21,7 +21,7 @@ exe = EXE(
     a.scripts,
     [],
     exclude_binaries=True,
-    name='spara_portcut_sigrity-v2.0.7',
+    name='spara_port_sigrity-v3.1.4',
     icon='assets/portcut.ico',
     debug=False,
     bootloader_ignore_signals=False,
@@ -37,5 +37,5 @@ coll = COLLECT(
     a.datas,
     strip=False,
     upx=False,
-    name='spara_portcut_sigrity-v2.0.7',
+    name='spara_port_sigrity-v3.1.4',
 )

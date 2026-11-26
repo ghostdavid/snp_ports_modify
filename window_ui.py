@@ -40,7 +40,7 @@ def center(window, owner=None, reference=None, min_width=0):
 
 
 def prompt(owner, title, message, accept=None, large=False):
-    dialog = tk.Toplevel(owner); dialog.withdraw(); dialog.transient(owner); dialog.title(title)
+    dialog = tk.Toplevel(owner); dialog.withdraw(); dialog.transient(owner.winfo_toplevel()); dialog.title(title)
     ttk.Label(dialog, text=message, wraplength=620, justify='left', padding=18,
               font=('Microsoft YaHei', 15 if large else 11)).pack()
     actions = ttk.Frame(dialog, padding=(12,0,12,12)); actions.pack(anchor='e')
@@ -57,10 +57,27 @@ def prompt(owner, title, message, accept=None, large=False):
     return result
 
 
+def divider(parent, orient):
+    return tk.PanedWindow(parent, orient=orient, sashwidth=7, sashrelief='raised', bd=0)
+
+
+def journal(parent):
+    pane = ttk.LabelFrame(parent, text='状态日志')
+    pane.pack(fill='both', expand=True)
+    pane.columnconfigure(0, weight=1); pane.rowconfigure(0, weight=1)
+    box = tk.Text(pane, height=5, width=1, wrap='none', bg='black', fg='#dddddd', state='disabled', font=('Consolas', 9))
+    box.grid(row=0, column=0, sticky='nsew')
+    xbar = ttk.Scrollbar(pane, orient='horizontal', command=box.xview)
+    ybar = ttk.Scrollbar(pane, orient='vertical', command=box.yview)
+    xbar.grid(row=1, column=0, sticky='ew'); ybar.grid(row=0, column=1, sticky='ns')
+    box.configure(xscrollcommand=xbar.set, yscrollcommand=ybar.set)
+    return box
+
+
 def rewrite_tool(owner, open_files, service):
     from pathlib import Path
     from port_conversion import inspect, replace_header
-    top = tk.Toplevel(owner); top.withdraw(); top.title('S参数端口注释转换')
+    top = owner
     top.columnconfigure((0,1),weight=1,uniform='comments'); top.rowconfigure(2,weight=1)
     previews = []; drafts = {}; current = -1
     matrix = tk.BooleanVar(top, False)
@@ -163,17 +180,29 @@ def rewrite_tool(owner, open_files, service):
         skipped = len(previews) - len(jobs)
         target = jobs[0][1].path.name if len(previews)==1 else f'覆盖 {len(jobs)} 个文件，跳过 {skipped} 个文件'
         if not notice(top,'确认覆盖原文件',f'{target}\n\n原文件将被覆盖，请先备份。','确认覆盖',True): return
-        for done,(i,p,text) in enumerate(jobs):
-            try: replace_header(p,text)
-            except (ValueError,OSError) as e:
-                picker.current(i); show()
-                notice(top,'处理已停止',f'已写入 {done} 个文件。\n{p.path.name}：{e}'); return
-            log(f'已写入 {done+1}/{len(jobs)}：{p.path.name}'); top.update_idletasks()
-            p.mode = 'none'; p.note = '已写入（只读）'; p.text = text
-            drafts.pop(i,None)
-        notice(top,'处理完成',f'已写入 {len(jobs)} 个文件，跳过 {skipped} 个文件。')
-        show(); start.configure(state='disabled')
+        try: service.reserve(writes=[p.path for _, p, _ in jobs])
+        except (OSError, ValueError) as e:
+            notice(top, '文件占用', str(e)); return
+        service.busy = True
+        for widget in (path, switch, start, picker, right): widget.configure(state='disabled')
+        def commit(_):
+            for done, (_, preview, content) in enumerate(jobs):
+                try: replace_header(preview, content)
+                except Exception as exc: return done, str(exc)
+            return len(jobs), ''
+        def complete(results):
+            service.release(); service.busy = False
+            done, error = results[0] if not isinstance(results[0], Exception) else (0,str(results[0]))
+            for i,p,text in jobs[:done]:
+                p.mode = 'none'; p.note = '已写入（只读）'; p.text = text; drafts.pop(i,None)
+            path.configure(state='normal'); picker.configure(state='readonly')
+            switch.configure(state='normal' if len(previews)==1 else 'disabled')
+            if error: picker.current(jobs[done][0])
+            show()
+            if not error: start.configure(state='disabled')
+            notice(top,'处理已停止' if error else '处理完成', f'已写入 {done} 个文件。' + error)
+        service.batch(top, [None], commit, complete, lambda _: None)
     start=ttk.Button(toolbar,text='开始转换',command=save,state='disabled'); start.pack(side='right',padx=4)
-    center(top, owner, reference=(1130, 1018)); top.deiconify()
+
 
     return top
