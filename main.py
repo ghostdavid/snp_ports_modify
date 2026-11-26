@@ -14,7 +14,7 @@ from windows_files import open_files
 from window_ui import journal, prompt
 
 
-APP_TITLE = 'S参数端口批处理 for Cadence Sigrity v3.2.1'
+APP_TITLE = 'S参数端口批处理 for Cadence Sigrity v3.2.2'
 APP_ID = 'spara_port_sigrity'
 PORT_STATES = ('Port', 'Open', 'Short', 'Port Ref Z')
 

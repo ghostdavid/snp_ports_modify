@@ -87,7 +87,6 @@ def rewrite_tool(owner, open_files, service):
     top.columnconfigure(0,weight=1); top.rowconfigure(2,weight=1)
     previews = []; drafts = {}; current = -1
     matrix = tk.BooleanVar(top, False)
-    path_text = tk.StringVar(top, '点击选择 S 参数文件…')
     def log(text):
         service.record('S参数端口注释转换：' + text)
         history.configure(state='normal'); history.insert('end', text+'\n'); history.see('end'); history.configure(state='disabled')
@@ -118,42 +117,37 @@ def rewrite_tool(owner, open_files, service):
             notice(top,'无法打开文件',str(e))
     def load(files, keep=False):
         nonlocal previews, current
-        total = len(files); previous_label = path_text.get()
+        total = len(files)
         read_matrix = total == 1 and matrix.get()
         previous_matrix = bool(keep and not read_matrix) if keep else matrix.get()
         path.configure(state='disabled'); switch.configure(state='disabled'); start.configure(state='disabled')
-        path_text.set(f'正在读取 0/{total}')
+        picker.configure(state='disabled')
         def work(filename):
             return inspect(filename, read_matrix=read_matrix)
         def ready(batch):
             nonlocal previews, current
             errors = [f'{name}：{item}' for name,item in zip(files,batch) if isinstance(item,Exception)]
             path.configure(state='normal')
+            picker.configure(state='readonly')
             if errors:
-                matrix.set(previous_matrix); path_text.set(previous_label)
+                matrix.set(previous_matrix)
                 switch.configure(state='disabled' if len(previews)>1 else 'normal')
                 start.configure(state='normal' if any(p.mode!='none' for p in previews) else 'disabled')
-                if previews:
-                    if len(previews)>1: picker.pack(side='left', fill='x', expand=True)
-                    if previews[current].mode=='convert': right.configure(state='normal')
+                if previews and previews[current].mode=='convert': right.configure(state='normal')
                 notice(top,'无法读取文件','\n'.join(errors)); return
             if not keep or batch[0].stamp != previews[0].stamp: drafts.clear()
             previews = batch; current = -1
             if total > 1: matrix.set(False)
             switch.configure(state='disabled' if total > 1 else 'normal')
             picker.configure(values=[f'{i+1}. {p.path.name}' for i,p in enumerate(batch)])
-            if total > 1: picker.pack(side='left', fill='x', expand=True)
-            else: picker.pack_forget()
             picker.current(0); show()
-        picker.pack_forget(); right.configure(state='disabled')
-        def progress(text):
-            path_text.set(text); log(text)
+        right.configure(state='disabled')
         log(f'开始读取 {total} 个文件，矩阵读取：{read_matrix}')
-        service.batch(top, files, work, ready, progress)
+        service.batch(top, files, work, ready, log)
     def show(event=None):
         nonlocal current
         remember(); current = picker.current(); new = previews[current]
-        path_text.set(str(new.path)); log(f'预览 {new.path.name}（{current+1}/{len(previews)}）')
+        log(f'预览 {new.path}（{current+1}/{len(previews)}）')
         for box,text in ((left,new.original),(right,drafts.get(current,new.text))):
             box.configure(state='normal'); box.delete('1.0','end'); box.insert('1.0',text); box.edit_reset()
         left.configure(state='disabled'); start.configure(state='normal')
@@ -161,11 +155,12 @@ def rewrite_tool(owner, open_files, service):
         summary.set(details(new))
         if new.mode != 'convert': right.configure(state='disabled')
     controls = ttk.Frame(top); controls.grid(row=0,columnspan=2,sticky='ew',padx=8,pady=8)
-    path = ttk.Button(controls,textvariable=path_text,command=choose); path.pack(fill='x')
-    toolbar = ttk.Frame(controls); toolbar.pack(fill='x')
-    switch = ttk.Checkbutton(toolbar,text='读取矩阵数据',variable=matrix,command=toggle)
-    switch.pack(side='left',padx=4)
-    picker = ttk.Combobox(toolbar,state='readonly'); picker.bind('<<ComboboxSelected>>',show)
+    controls.columnconfigure(1,weight=1)
+    path = ttk.Button(controls,text='加载S参数文件',command=choose); path.grid(row=0,column=0)
+    picker = ttk.Combobox(controls,state='readonly'); picker.grid(row=0,column=1,sticky='ew')
+    picker.bind('<<ComboboxSelected>>',show)
+    switch = ttk.Checkbutton(controls,text='读取矩阵数据',variable=matrix,command=toggle)
+    switch.grid(row=1,column=0,columnspan=3,sticky='w',pady=(4,0))
     summary = tk.StringVar(top)
     note = ttk.Label(top,textvariable=summary,justify='left',foreground='#864300',wraplength=680)
     note.grid(row=1,column=0,sticky='ew',padx=8)
@@ -224,7 +219,7 @@ def rewrite_tool(owner, open_files, service):
             if not error: start.configure(state='disabled')
             notice(top,'处理已停止' if error else '处理完成', f'已写入 {done} 个文件。' + error)
         service.batch(top, [None], commit, complete, lambda _: None)
-    start=ttk.Button(toolbar,text='开始转换',command=save,state='disabled'); start.pack(side='right',padx=4)
+    start=ttk.Button(controls,text='开始转换',command=save,state='disabled'); start.grid(row=0,column=2)
 
 
     return top
