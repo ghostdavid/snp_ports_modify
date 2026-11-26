@@ -13,6 +13,21 @@ from window_ui import rewrite_tool
 from windows_files import open_files
 
 
+def page_book(root):
+    style = ttk.Style(root)
+    style.element_create('PageTab.tab', 'from', 'clam', 'Notebook.tab')
+    tab = 'Pages.TNotebook.Tab'
+    style.layout(tab, [('PageTab.tab', {'sticky': 'nswe', 'children': [
+        ('Notebook.padding', {'sticky': 'nswe', 'children': [
+            ('Notebook.focus', {'sticky': 'nswe', 'children': [
+                ('Notebook.label', {'sticky': ''})]})]})]})])
+    style.configure(tab, padding=(14, 5), background='#e4eaf1', foreground='#243548',
+                    bordercolor='#8192a5', lightcolor='#e4eaf1', darkcolor='#8192a5')
+    style.map(tab, background=[('selected', '#24558a')], foreground=[('selected', 'white')],
+              lightcolor=[('selected', '#24558a')], focuscolor=[('selected', 'white')])
+    return ttk.Notebook(root, style='Pages.TNotebook')
+
+
 def run_app(root_type, main_type, title, scan, target):
     kernel = c.WinDLL('kernel32', use_last_error=True)
     kernel.CreateEventW.argtypes = [w.LPVOID, w.BOOL, w.BOOL, w.LPCWSTR]
@@ -35,7 +50,7 @@ def run_app(root_type, main_type, title, scan, target):
             guard(); root.deiconify()
             prompt(root, 'Cadence 尚未结束', '上一次 Cadence 任务仍可能写入文件。请先结束对应的 Cadence 进程，再重新打开本程序。')
             root.destroy(); return
-        book = ttk.Notebook(root); book.pack(fill='both', expand=True)
+        book = page_book(root); book.pack(fill='both', expand=True)
         claims = {}; services = []; pages = []
         with ThreadPoolExecutor() as pool:
             for name in ('端口注释转换', '端口裁剪', '端口顺序调整'):

@@ -2,8 +2,8 @@
 
 ## 项目概况与现状
 
-- 正式中文名为用户指定的“S参数端口批处理 for Cadence Sigrity”，英文名 `spara_port_sigrity`。当前版本 v3.2.0，是 Windows Tkinter 启动器：按界面设置生成代码交给 Cadence 执行，不在本地计算 S 参数，不落盘任务脚本。
-- 按用户要求交付完整目录版，入口为 `dist/spara_port_sigrity-v3.2.0/spara_port_sigrity-v3.2.0.exe`；必须一同分发 `_internal/`。正式配置为 Windows 目录版、GUI 无控制台、禁用 UPX、未签名。构建与运行验证分别记录；当前版本已在 Windows 11 使用 Python 3.14.5、PyInstaller 6.22.3 正式构建；未运行回归或外部 Cadence 验证。
+- 正式中文名为用户指定的“S参数端口批处理 for Cadence Sigrity”，英文名 `spara_port_sigrity`。当前版本 v3.2.1，是 Windows Tkinter 启动器：按界面设置生成代码交给 Cadence 执行，不在本地计算 S 参数，不落盘任务脚本。
+- 按用户要求交付完整目录版，入口为 `dist/spara_port_sigrity-v3.2.1/spara_port_sigrity-v3.2.1.exe`；必须一同分发 `_internal/`。正式配置为 Windows 目录版、GUI 无控制台、禁用 UPX、未签名。构建与运行验证分别记录；当前版本已在 Windows 11 使用 Python 3.14.5、PyInstaller 6.22.3 正式构建；本次为标签外观维护，未启动发布版或执行真实 Cadence 任务。原有一、二端口合成 ADS 文件在仅读抬头与读取矩阵两种模式下的源码转换、实际覆盖、数据段字节保留及裁剪/排序命令准备验证属于前版，本次未重跑。
 
 ## 资料与文件地图
 
@@ -11,7 +11,7 @@
 - `runtime_jobs.py`：进程启动、任务状态、文件读取调度和认证回环连接；`cadence_bootstrap.py` 是包内必须存在的真实文件，由 Cadence 通过 `-py` 加载。`windows_files.py` 提供不添加最近记录的 Windows 现代文件对话框。
 - `port_conversion.py` 和 `window_ui.py`：端口注释读取、双栏预览、草稿及事务式覆盖；转换页自行选择文件。`reorder.py` 管理顺序调整、每文件排列及独立的 Cadence 任务。
 - `assets/portcut.svg` 是白底端口裁剪标志原图；同源多尺寸 `assets/portcut.ico` 由 Tk 窗口和 EXE 共用。
-- `README.md` 是公开使用手册，三页新界面截图待更新。`.gitattributes` 约定批处理 CRLF、源码和文档 LF。
+- `README.md` 是公开使用手册，简介后展示三个页面的客户区截图。`.gitattributes` 约定批处理 CRLF、源码和文档 LF。
 - `requirements.txt` 说明无第三方 pip 运行依赖；`requirements-build.txt` 锁定构建依赖。Tk/Tcl 来自 Python 安装及打包钩子；`curvedb` 由外部 Cadence 提供，不作为 pip 依赖或隐藏导入。
 - `main.spec` 是唯一正式目录版配置（`EXE(exclude_binaries=True)`、`COLLECT`）。`build.bat` 使用项目 `.venv`，不自动安装依赖。`.gitignore` 排除本地环境、IDE、构建输出、缓存与验证资料；`.verify/` 供一次性验证使用，没有永久测试套件。
 
