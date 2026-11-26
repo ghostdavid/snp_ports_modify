@@ -2,7 +2,7 @@
 
 <img src="assets/portcut.svg" alt="S参数端口批处理标志" width="80" height="80">
 
-`spara_port_sigrity` · `v3.2.2`
+`snp_ports_modify` · `v3.2.3`
 
 Windows 中文图形工具：窗口顶部依次为端口注释转换、端口裁剪、端口顺序调整。每页单独选择文件，裁剪与调整分别选择执行程序、设置调试选项和显示任务回报。
 

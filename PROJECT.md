@@ -2,8 +2,8 @@
 
 ## 项目概况与现状
 
-- 正式中文名为用户指定的“S参数端口批处理 for Cadence Sigrity”，英文名 `spara_port_sigrity`。当前版本 v3.2.2，是 Windows Tkinter 启动器：按界面设置生成代码交给 Cadence 执行，不在本地计算 S 参数，不落盘任务脚本。
-- 按用户要求交付完整目录版，入口为 `dist/spara_port_sigrity-v3.2.2/spara_port_sigrity-v3.2.2.exe`；必须一同分发 `_internal/`。正式配置为 Windows 目录版、GUI 无控制台、禁用 UPX、未签名。构建与运行验证分别记录；当前版本已在 Windows 11 使用 Python 3.14.5、PyInstaller 6.22.3 正式构建；按用户要求，转换页沿用顺序调整页的单行布局：加载按钮、可伸缩的文件下拉框、开始按钮。已从源码界面重新截取转换页客户区，未启动发布版、测试实际文件转换或执行 Cadence 任务。
+- 正式中文名为用户指定的“S参数端口批处理 for Cadence Sigrity”，英文名为用户指定的 `snp_ports_modify`。当前版本 v3.2.3，是 Windows Tkinter 启动器：按界面设置生成代码交给 Cadence 执行，不在本地计算 S 参数，不落盘任务脚本。
+- 按用户要求交付完整目录版，入口为 `dist/snp_ports_modify-v3.2.3/snp_ports_modify-v3.2.3.exe`；必须一同分发 `_internal/`。正式配置为 Windows 目录版、GUI 无控制台、禁用 UPX、未签名。构建与运行验证分别记录；当前版本已在 Windows 11 使用 Python 3.14.5、PyInstaller 6.22.3 正式构建；按用户要求，转换页沿用顺序调整页的单行布局：加载按钮、可伸缩的文件下拉框、开始按钮。当前版已核对发布目录、EXE 名称及包内图标和 Cadence 入口文件，未启动发布版、测试实际文件转换或执行 Cadence 任务。
 
 ## 资料与文件地图
 
