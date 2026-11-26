@@ -54,8 +54,8 @@ def prepare(doc, order, checked_target):
     options = dict(Network=path, FileName=output, CurveFileType='TouchStone', MatrixType='S', MatrixDataType='RI', FreqUnit='HZ')
     return '\n'.join([f'curvedb.load_curve_files([{path!r}])', 'try:',
         f'    network = curvedb.find_network({path!r})', f'    network.set_matrix_port_rearrangement({{"SingleMode": {names!r}}})',
-        f'    curvedb.save_curve({options!r})', f'    if curvedb.find_network({output!r}):',
-        f'        curvedb.close_curve_files([{output!r}])', 'finally:', f'    curvedb.close_curve_files([{path!r}])', cleanup_command(sidecar)])
+        f'    _portcut_before_save({output!r})', f'    curvedb.save_curve({options!r})', f'    if curvedb.find_network({output!r}):',
+        f'        curvedb.close_curve_files([{output!r}])', 'finally:', f'    curvedb.close_curve_files([{path!r}])', cleanup_command(output, sidecar)])
 
 
 class ReorderPage:

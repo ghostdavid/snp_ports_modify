@@ -14,7 +14,7 @@ from windows_files import open_files
 from window_ui import journal, prompt
 
 
-APP_TITLE = 'S参数端口批处理 for Cadence Sigrity v3.1.4'
+APP_TITLE = 'S参数端口批处理 for Cadence Sigrity v3.2.0'
 APP_ID = 'spara_port_sigrity'
 PORT_STATES = ('Port', 'Open', 'Short', 'Port Ref Z')
 
@@ -167,6 +167,8 @@ class LogWindow:
         return str(Path(self.sp_files[0]).parent) if self.sp_files else os.getcwd()
 
     def load_csv(self):
+        if getattr(self, 'saving_csv', False):
+            self.set_status('请等待当前 CSV 保存完成'); return
         action = '加载CSV文件'; self.log(action)
         try:
             paths = open_files(self.root, '加载CSV文件', self.start_dir(), 'CSV 文件', '*.csv')
@@ -189,8 +191,11 @@ class LogWindow:
             return
 
     def apply_csv(self, path, text):
-        if self.text() != self.baseline and not prompt(self.root, '加载CSV文件', '替换尚未保存的关键词？', '替换'):
-            self.log('已取消替换关键词'); return
+        if self.text() != self.baseline:
+            generation = self.csv_generation
+            if not prompt(self.root, '加载CSV文件', '替换尚未保存的关键词？', '替换'):
+                self.log('已取消替换关键词'); return
+            if self.csv_generation != generation: return
         self.last_keywords = text
         self.editor.delete('1.0', 'end')
         self.editor.insert('1.0', text)
@@ -219,6 +224,7 @@ class LogWindow:
                 checked_target(path, {path.parent})
             text = self.text()
             if getattr(self, 'saving_csv', False): return
+            self.csv_generation = getattr(self, 'csv_generation', 0) + 1
             self.saving_csv = True
             def write_csv(_):
                 temp = None
@@ -390,10 +396,6 @@ def extract_ports_from_sp(sp_file_path):
             tokens = data.split()
             # Cadence 成对排布：频率行是奇数列，续行是偶数列。不能用后缀预期值切点。
             if scan.first_values is not None and len(tokens) % 2:
-                if version2:
-                    scan.uncertain_boundary = True
-                    scan.first_values = None
-                    scan.warnings.append('分段格式的跨行频点边界未核验，仅按主表生成。')
                 break
             try:
                 valid = all(isfinite(float(t)) for t in tokens)
@@ -525,7 +527,7 @@ def build_clarity_block(sp_path, keywords, output_dir, log, hit='Port', miss='Op
             f"'MatrixDataType' : 'RI', 'SaveInAFS' : False, "
             f"'PassivityEnforce' : False, 'MixedMode' : False, 'FreqUnit' : 'HZ'}}"
         )
-        save_code = f"curvedb.save_curve({save_dict_str})"
+        save_code = f"_portcut_before_save({save_filepath!r})\ncurvedb.save_curve({save_dict_str})"
 
         # 交替追加，确保先生效矩阵裁剪，再保存文件
         script_actions.append((f'{sp_filename}：裁剪 {kw}',reduction_code))
@@ -599,9 +601,9 @@ def run_main(win, sp_files, keywords, hit, miss):
                         raise ValueError(f'路径冲突：{target}（{claimed[key]} 与 {path}）；整批未启动')
                     claimed[key] = path
                 steps.extend(commands); cleanup.extend(sidecars)
-                for sidecar in sidecars:
+                for output, sidecar in zip(saved, sidecars):
                     checked_target(sidecar, {Path(path).parent})
-                    steps.append((f'清理 {Path(sidecar).name}', cleanup_command(sidecar)))
+                    steps.append((f'清理 {Path(sidecar).name}', cleanup_command(output, sidecar)))
         if not cleanup:
             report('没有有效裁剪，未启动 Cadence'); finish(None); return
         service.reserve(writes=[p for p in claimed if claimed[p] != '本批输入'])

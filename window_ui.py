@@ -41,9 +41,15 @@ def center(window, owner=None, reference=None, min_width=0):
 
 def prompt(owner, title, message, accept=None, large=False):
     dialog = tk.Toplevel(owner); dialog.withdraw(); dialog.transient(owner.winfo_toplevel()); dialog.title(title)
-    ttk.Label(dialog, text=message, wraplength=620, justify='left', padding=18,
-              font=('Microsoft YaHei', 15 if large else 11)).pack()
-    actions = ttk.Frame(dialog, padding=(12,0,12,12)); actions.pack(anchor='e')
+    if large:
+        details = scrolledtext.ScrolledText(dialog, width=68, height=min(16, max(6, message.count('\n')+2)),
+                                            wrap='word', padx=10, pady=8, font=('Microsoft YaHei', 11))
+        details.insert('1.0', message); details.configure(state='disabled')
+        details.pack(fill='both', expand=True, padx=10, pady=10)
+    else:
+        ttk.Label(dialog, text=message, wraplength=620, justify='left', padding=18,
+                  font=('Microsoft YaHei', 11)).pack()
+    actions = ttk.Frame(dialog, padding=(12,0,12,12)); actions.pack(side='bottom', anchor='e', before=dialog.winfo_children()[0])
     result = False
     def ok():
         nonlocal result
@@ -61,8 +67,8 @@ def divider(parent, orient):
     return tk.PanedWindow(parent, orient=orient, sashwidth=7, sashrelief='raised', bd=0)
 
 
-def journal(parent):
-    pane = ttk.LabelFrame(parent, text='状态日志')
+def journal(parent, title='状态日志'):
+    pane = ttk.LabelFrame(parent, text=title)
     pane.pack(fill='both', expand=True)
     pane.columnconfigure(0, weight=1); pane.rowconfigure(0, weight=1)
     box = tk.Text(pane, height=5, width=1, wrap='none', bg='black', fg='#dddddd', state='disabled', font=('Consolas', 9))
@@ -78,11 +84,15 @@ def rewrite_tool(owner, open_files, service):
     from pathlib import Path
     from port_conversion import inspect, replace_header
     top = owner
-    top.columnconfigure((0,1),weight=1,uniform='comments'); top.rowconfigure(2,weight=1)
+    top.columnconfigure(0,weight=1); top.rowconfigure(2,weight=1)
     previews = []; drafts = {}; current = -1
     matrix = tk.BooleanVar(top, False)
     path_text = tk.StringVar(top, '点击选择 S 参数文件…')
-    def log(text): service.record('S参数端口注释转换：' + text)
+    def log(text):
+        service.record('S参数端口注释转换：' + text)
+        history.configure(state='normal'); history.insert('end', text+'\n'); history.see('end'); history.configure(state='disabled')
+    def details(p):
+        return '\n'.join(filter(None, (p.note, *(f'警告：{msg}' for msg in getattr(p, 'warnings', ())))))
     def notice(owner,title,message,*args):
         log(title + '：' + message)
         result = prompt(owner,title,message,*args)
@@ -147,7 +157,8 @@ def rewrite_tool(owner, open_files, service):
         for box,text in ((left,new.original),(right,drafts.get(current,new.text))):
             box.configure(state='normal'); box.delete('1.0','end'); box.insert('1.0',text); box.edit_reset()
         left.configure(state='disabled'); start.configure(state='normal')
-        caption.set('转换成 Cadence 标准格式（可编辑）' if new.mode == 'convert' else new.note)
+        caption.set('Cadence 标准格式（可编辑）' if new.mode == 'convert' else '处理结果（只读）')
+        summary.set(details(new))
         if new.mode != 'convert': right.configure(state='disabled')
     controls = ttk.Frame(top); controls.grid(row=0,columnspan=2,sticky='ew',padx=8,pady=8)
     path = ttk.Button(controls,textvariable=path_text,command=choose); path.pack(fill='x')
@@ -155,12 +166,20 @@ def rewrite_tool(owner, open_files, service):
     switch = ttk.Checkbutton(toolbar,text='读取矩阵数据',variable=matrix,command=toggle)
     switch.pack(side='left',padx=4)
     picker = ttk.Combobox(toolbar,state='readonly'); picker.bind('<<ComboboxSelected>>',show)
+    summary = tk.StringVar(top)
+    note = ttk.Label(top,textvariable=summary,justify='left',foreground='#864300',wraplength=680)
+    note.grid(row=1,column=0,sticky='ew',padx=8)
+    note.bind('<Configure>',lambda e: note.configure(wraplength=max(1,e.width-4)))
+    stack = divider(top,'vertical'); stack.grid(row=2,column=0,sticky='nsew',padx=6,pady=4)
+    split = divider(stack,'horizontal'); stack.add(split,stretch='always',minsize=70)
+    records = ttk.Frame(stack); stack.add(records,stretch='never',minsize=54)
+    history = journal(records,'操作记录')
     panes=[]
     caption = tk.StringVar(top, '处理结果')
     for col in range(2):
-        label = ttk.Label(top,textvariable=caption) if col else ttk.Label(top,text='原始注释（只读）')
-        label.grid(row=1,column=col,sticky='w',padx=8)
-        pane = ttk.Frame(top); pane.grid(row=2,column=col,sticky='nsew',padx=6,pady=4)
+        pane = ttk.Frame(split); split.add(pane,width=320,minsize=90,stretch='always')
+        label = ttk.Label(pane,textvariable=caption) if col else ttk.Label(pane,text='原始注释（只读）')
+        label.pack(anchor='w')
         box=scrolledtext.ScrolledText(pane,width=48,height=20,wrap='none',undo=bool(col),state='disabled')
         bar = ttk.Scrollbar(pane,orient='horizontal',command=box.xview)
         box.configure(xscrollcommand=bar.set)
@@ -179,7 +198,9 @@ def rewrite_tool(owner, open_files, service):
                     picker.current(i); show(); notice(top,'请检查转换内容',f'{p.path.name}\n{e}'); return
         skipped = len(previews) - len(jobs)
         target = jobs[0][1].path.name if len(previews)==1 else f'覆盖 {len(jobs)} 个文件，跳过 {skipped} 个文件'
-        if not notice(top,'确认覆盖原文件',f'{target}\n\n原文件将被覆盖，请先备份。','确认覆盖',True): return
+        report = '\n\n'.join(f'{i+1}. {p.path.name}（{"跳过" if p.mode == "none" else "覆盖"}）\n{details(p)}'
+                             for i,p in enumerate(previews))
+        if not notice(top,'确认覆盖原文件',f'{target}\n原文件将被覆盖，请先备份。\n\n{report}','确认覆盖',True): return
         try: service.reserve(writes=[p.path for _, p, _ in jobs])
         except (OSError, ValueError) as e:
             notice(top, '文件占用', str(e)); return
@@ -188,7 +209,8 @@ def rewrite_tool(owner, open_files, service):
         def commit(_):
             for done, (_, preview, content) in enumerate(jobs):
                 try: replace_header(preview, content)
-                except Exception as exc: return done, str(exc)
+                except Exception as exc: return done, f'{preview.path.name}：{exc}'
+                service.messages.put((top, log, f'已写入 {done+1}/{len(jobs)}：{preview.path.name}'))
             return len(jobs), ''
         def complete(results):
             service.release(); service.busy = False

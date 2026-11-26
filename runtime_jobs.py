@@ -10,12 +10,12 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from queue import SimpleQueue
 
-from cadence_bootstrap import digest, receive
+from cadence_bootstrap import digest, receive, writer_guard
 from hmac import compare_digest
 
 
-def cleanup_command(path):
-    return (f'try:\n    os.remove({str(path)!r})\nexcept FileNotFoundError:\n'
+def cleanup_command(output, path):
+    return (f'_portcut_require_update({str(output)!r})\ntry:\n    os.remove({str(path)!r})\nexcept FileNotFoundError:\n'
             f'    _portcut_progress({("不存在，跳过 " + str(path))!r})\nelse:\n'
             f'    _portcut_progress({("已删除 " + str(path))!r})')
 
@@ -43,7 +43,7 @@ def default_exe():
     return next((str(p) for d in bin_dirs() if (p := d / 'Clarity3DLayout.exe').is_file()), '')
 
 
-def launch(exe, visible, source, report):
+def launch(exe, visible, source, report, stop, dispatched):
     entry = Path(__file__).resolve().with_name('cadence_bootstrap.py')
     if not entry.is_file():
         raise FileNotFoundError(entry)
@@ -55,6 +55,7 @@ def launch(exe, visible, source, report):
         report(f'已启动 Cadence（PID {process.pid}），等待接收任务')
         deadline = time.monotonic() + 120
         while time.monotonic() < deadline:
+            if stop.is_set(): return
             try:
                 conn, _ = listener.accept()
             except TimeoutError:
@@ -71,7 +72,11 @@ def launch(exe, visible, source, report):
                     continue
                 data = source.encode('utf-8'); size = struct.pack('!Q', len(data))
                 conn.settimeout(60)
-                conn.sendall(size + digest(key, b'size' + nonce + size) + data + digest(key, nonce + data))
+                conn.sendall(size + digest(key, b'size' + nonce + size))
+                if receive(conn, 1) != b'G': raise RuntimeError('Cadence 未确认写入保护')
+                if stop.is_set(): return
+                dispatched.set()
+                conn.sendall(data + digest(key, nonce + data))
                 if receive(conn, 1) != b'R': raise RuntimeError('任务接收失败')
                 report('Cadence 已接收代码，正在执行'); conn.settimeout(None)
                 closing = False
@@ -80,6 +85,11 @@ def launch(exe, visible, source, report):
                         status = receive(conn, 1)
                     except (EOFError, ConnectionResetError, TimeoutError):
                         if not closing: raise
+                        # A launcher exiting is not proof that the interpreter has stopped.
+                        guard = writer_guard()
+                        if guard is not None:
+                            guard()
+                            raise RuntimeError('未确认 Cadence 执行端已退出') from None
                         status = b'D'
                     if status == b'X':
                         closing = True; conn.settimeout(30)
@@ -107,6 +117,7 @@ class ReadService:
         self.root = root
         self.history = []; self.viewer = None
         self.busy = False
+        self.cadence_stop = None
         self.limit = min(32, (os.process_cpu_count() or 1) + 4)
         self.pool = pool
         self.pending = deque(); self.active = {}; self.messages = SimpleQueue()
@@ -160,9 +171,24 @@ class ReadService:
         self.root.after(50, self.tick)
 
     def run_cadence(self, owner, exe, visible, code, report, finish):
+        stop = self.cadence_stop = threading.Event()
+        dispatched = threading.Event()
+        def done(_):
+            self.cadence_stop = None
+            finish('')
         def run():
             def post(text): self.messages.put((self.root,report,text))
-            try: launch(exe, visible, traced_commands(code), post)
-            except Exception as e: post(f'Cadence 运行失败：{e}')
-            finally: self.messages.put((owner, finish, ''))
+            try: launch(exe, visible, traced_commands(code), post, stop, dispatched)
+            except Exception as e:
+                post(f'Cadence 运行失败：{e}')
+                if dispatched.is_set():
+                    post('未确认外部写入结束，保留路径占用；可关闭窗口停止等待。')
+                    while not stop.is_set():
+                        try: guard = writer_guard()
+                        except OSError: pass
+                        else:
+                            if guard is None: break
+                            guard()
+                        stop.wait(1)
+            if not stop.is_set(): self.messages.put((owner, done, ''))
         threading.Thread(target=run, daemon=True).start()

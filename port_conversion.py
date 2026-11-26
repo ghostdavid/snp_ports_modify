@@ -48,7 +48,9 @@ def ads_columns(labels, n, representation, matrix, order):
         matrix == 'upper' and i > j or matrix == 'lower' and i < j for i,j in indices
     ):
         raise ValueError('ADS 矩阵列缺失、重复或与矩阵格式不符。')
-    if n == 2 and matrix == 'full':
+    if n == 1:
+        layout = [(1, 1)]
+    elif n == 2 and matrix == 'full':
         layout = [(1,1),(2,1),(1,2),(2,2)] if order == '21_12' else [(1,1),(1,2),(2,1),(2,2)]
     elif n == 4 and matrix == 'full':
         layout = sorted(indices)
@@ -97,6 +99,7 @@ _NET_LIST = re.compile(rb'![ \t]*(?:GNDNET|NETSLIST)(?:[ \t]+.*)?', re.I)
 def simplified_lines(src, p):
     if p.prefix.startswith(codecs.BOM_UTF8):
         src.seek(3)
+    legacy_index = None
     while True:
         pos = src.tell()
         if pos >= p.offset and not p.read_matrix:
@@ -113,6 +116,18 @@ def simplified_lines(src, p):
                 result = b''
             else:
                 result = _SOURCE.sub(rb'\1', raw, count=1)
+            if _SOURCE.match(raw):
+                legacy_index = 1
+            elif legacy_index is not None and raw.lstrip().startswith(b'!'):
+                name = raw.strip()[1:].strip()
+                if name == str(legacy_index).encode():
+                    result = re.sub(rb'(![ \t]*)[0-9]+', rb'\g<1>Port' + name + b'::', raw, count=1)
+                elif name.count(b'::') != 1 or not result:
+                    legacy_index = None
+                if legacy_index is not None:
+                    legacy_index += 1
+            else:
+                legacy_index = None
         yield raw, result, tail, pos < p.offset
 
 
@@ -159,6 +174,7 @@ def inspect(path, progress=None, *, read_matrix=False):
         raise ValueError('无有效 .sNp 后缀。')
     n = int(suffix[1]); comments = []; preserved = bytearray(); options = []
     matrix, order = 'full', '21_12'
+    metadata = {}
     v2 = network = False
     first = None
     newline = '\n'
@@ -204,7 +220,8 @@ def inspect(path, progress=None, *, read_matrix=False):
                         m = re.fullmatch(rb'#\s*(?:[kmgt]?hz)\s+s\s+(ri|ma|db)\s+r\s+\S+', data, re.I)
                         if not m or not isfinite(float(data.split()[-1])):
                             raise ValueError('无法确认 S 参数选项或参考阻抗。')
-                        options.append(m[1].decode().lower())
+                        fields = data[1:].lower().split()
+                        options.append((fields[0], fields[1], fields[2].decode(), float(fields[4])))
                     elif data.startswith(b'['):
                         key, sep, val = data.lower().partition(b']'); val = val.strip(); v2 = True
                         if sep and key in (b'[end', b'[noise data'):
@@ -213,6 +230,9 @@ def inspect(path, progress=None, *, read_matrix=False):
                             break
                         if not sep or key not in (b'[version', b'[number of ports', b'[number of frequencies', b'[matrix format', b'[two-port data order', b'[reference', b'[network data'):
                             raise ValueError('含未支持的 Touchstone 结构，不能安全覆盖。')
+                        if key in metadata and metadata[key] != val:
+                            raise ValueError(f'Touchstone 声明冲突：{key.decode()}]。')
+                        metadata[key] = val
                         if key == b'[number of ports' and int(val) != n: raise ValueError('[Number of Ports] 与后缀不符。')
                         if key == b'[matrix format': matrix = val.decode('ascii')
                         if key == b'[two-port data order': order = val.decode('ascii')
@@ -227,7 +247,9 @@ def inspect(path, progress=None, *, read_matrix=False):
                 first = len(tokens)-1
                 if first % 2: break
             else: first += len(tokens)
-    if not options or len(set(options)) != 1 or matrix not in ('full','upper','lower') or order not in ('21_12','12_21'):
+    if len(set(options)) > 1:
+        raise ValueError('Touchstone 选项行的单位、参数、数据表示或参考阻抗冲突，不能覆盖。')
+    if not options or matrix not in ('full','upper','lower') or order not in ('21_12','12_21'):
         raise ValueError('选项或矩阵格式缺失或不明确。')
     expected = n*n if matrix == 'full' else n*(n+1)//2
     if first is not None and first > expected*2:
@@ -259,8 +281,9 @@ def inspect(path, progress=None, *, read_matrix=False):
             rows.append('! ' + cadence_name(k, mapping[k]))
     elif declarations:
         if declarations != [n] or not labels: raise ValueError(f'ADS 声明 {declarations} 与 {n} 端口或矩阵列头不一致。')
-        notes.append(ads_columns(labels,n,options[0],matrix,order))
-        notes.append('数字端口兼容主表；可直接转换或补充物理名称。'); rows.extend(f'! {k}' for k in range(1,n+1))
+        notes.append(ads_columns(labels,n,options[0][2],matrix,order))
+        notes.append('数字端口兼容主表；可直接转换或补充物理名称。')
+        rows.extend(f'! Port{k}::' for k in range(1, n + 1))
     else:
         p.mode = 'none'; p.text = p.original; p.note = '未识别可转换的端口映射（只读）'
         return p
@@ -278,10 +301,12 @@ def validated_lines(p, text):
     for k in range(1,p.count+1):
         name = lines[k].strip()[1:].strip() if k < len(lines) else ''
         prefix = re.match(r'Port(\d+)_', name)
-        if name == str(k): continue
+        if re.fullmatch(r'Port[0-9]+::', name) and name != f'Port{k}::':
+            raise ValueError(f'第 {k+1} 行：无物理名称时请使用 ! Port{k}::。')
         left, sep, _ = name.rpartition('::')
-        if not sep or not left.strip() or (prefix and (int(prefix[1]) != k or not left[prefix.end():].strip())):
-            raise ValueError(f'第 {k+1} 行：请填写矩阵端口 {k} 的完整名称或数字 {k}。')
+        if (not sep or not left.strip() or name.count('::') != 1
+                or (prefix and (int(prefix[1]) != k or not left[prefix.end():].strip()))):
+            raise ValueError(f'第 {k+1} 行：请填写矩阵端口 {k} 的完整名称，无物理名称时使用 ! Port{k}::。')
     if len(lines)>p.count+1 and lines[p.count+1].strip() not in ('','!'): raise ValueError('主表条数不符；附加注释前请用单独的 ! 行分隔。')
     return lines
 

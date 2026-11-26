@@ -6,6 +6,7 @@ import tkinter as tk
 from concurrent.futures import ThreadPoolExecutor
 from tkinter import ttk
 from runtime_jobs import ReadService
+from cadence_bootstrap import writer_guard
 from reorder import ReorderPage
 from window_ui import center, prompt
 from window_ui import rewrite_tool
@@ -26,6 +27,14 @@ def run_app(root_type, main_type, title, scan, target):
         root = root_type(); root.withdraw()
         root.iconbitmap(default=str(Path(__file__).resolve().parent / 'assets' / 'portcut.ico'))
         root.title(title)
+        try:
+            guard = writer_guard()
+        except OSError as exc:
+            root.deiconify(); prompt(root, '无法确认 Cadence 状态', str(exc)); root.destroy(); return
+        if guard is not None:
+            guard(); root.deiconify()
+            prompt(root, 'Cadence 尚未结束', '上一次 Cadence 任务仍可能写入文件。请先结束对应的 Cadence 进程，再重新打开本程序。')
+            root.destroy(); return
         book = ttk.Notebook(root); book.pack(fill='both', expand=True)
         claims = {}; services = []; pages = []
         with ThreadPoolExecutor() as pool:
@@ -36,8 +45,14 @@ def run_app(root_type, main_type, title, scan, target):
             main_type(pages[1], services[1])
             ReorderPage(pages[2], services[2], scan, target)
             def close():
-                if any(s.busy or s.pending or s.active for s in services):
-                    prompt(root, '任务进行中', '请等待任务结束后再关闭窗口。'); return
+                if any(s.pending or s.active or (s.busy and s.cadence_stop is None) for s in services):
+                    prompt(root, '任务进行中', '请等待本地文件任务结束后再关闭窗口。'); return
+                if any(s.cadence_stop is not None for s in services):
+                    if not prompt(root, '停止等待 Cadence？',
+                                  '关闭本窗口不会终止 Cadence。外部任务可能仍在写入，请勿修改相关文件。',
+                                  accept='停止等待并关闭'): return
+                    for service in services:
+                        if service.cadence_stop is not None: service.cadence_stop.set()
                 root.destroy()
             def poll():
                 if kernel.WaitForSingleObject(handle, 0) == 0:

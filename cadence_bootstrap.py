@@ -4,6 +4,39 @@ import hmac
 import os
 import socket
 import struct
+import stat
+
+
+WRITER_EVENT = r'Local\SparaPortcutCadence.Executing.v1'
+
+
+def writer_guard(create=False):
+    import ctypes
+    from ctypes import wintypes as w
+    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+    if create:
+        kernel.CreateEventW.argtypes = [w.LPVOID, w.BOOL, w.BOOL, w.LPCWSTR]
+        kernel.CreateEventW.restype = w.HANDLE
+        handle = kernel.CreateEventW(None, True, False, WRITER_EVENT)
+    else:
+        kernel.OpenEventW.argtypes = [w.DWORD, w.BOOL, w.LPCWSTR]
+        kernel.OpenEventW.restype = w.HANDLE
+        handle = kernel.OpenEventW(0x100000, False, WRITER_EVENT)
+        if not handle and ctypes.get_last_error() == 2:
+            return None
+    if not handle:
+        raise ctypes.WinError(ctypes.get_last_error())
+    return lambda: kernel.CloseHandle(w.HANDLE(handle))
+
+
+def output_stamp(path):
+    try:
+        info = os.lstat(path)
+    except FileNotFoundError:
+        return None
+    if not stat.S_ISREG(info.st_mode) or getattr(info, 'st_file_attributes', 0) & 0x400:
+        raise ValueError('结果不是普通文件：' + path)
+    return info.st_dev, info.st_ino, info.st_mtime_ns, info.st_size
 
 
 
@@ -31,18 +64,27 @@ def execute_job(namespace):
         tag = receive(stream, 32)
         if not hmac.compare_digest(tag, digest(key, b'size' + nonce + length)):
             raise ValueError('Invalid task sender')
-        code = receive(stream, struct.unpack('!Q', length)[0])
-        if not hmac.compare_digest(receive(stream, 32), digest(key, nonce + code)):
-            raise ValueError('Invalid task signature')
-        stream.sendall(b'R'); stream.settimeout(None)
-        def completed():
+        release_guard = writer_guard(create=True)
+        try:
+            stream.sendall(b'G')
+            code = receive(stream, struct.unpack('!Q', length)[0])
+            if not hmac.compare_digest(receive(stream, 32), digest(key, nonce + code)):
+                raise ValueError('Invalid task signature')
+            stream.sendall(b'R'); stream.settimeout(None)
+        except BaseException:
+            release_guard()
+            raise
+        def signal(status):
             try:
-                stream.sendall(b'D')
+                stream.sendall(status)
             except OSError:
                 pass
         def message(kind, text):
             data = text.encode('utf-8', 'replace')[:32768]
-            stream.sendall(kind + struct.pack('!I', len(data)) + data)
+            try:
+                stream.sendall(kind + struct.pack('!I', len(data)) + data)
+            except OSError:
+                pass
         sequence = [0]
         def call(name, action):
             sequence[0] += 1
@@ -55,14 +97,25 @@ def execute_job(namespace):
                 raise
             message(b'P', '%s \u8fd4\u56de %r' % (step, result))
             return result
+        before_save = {}
+        def remember(path):
+            before_save[path] = output_stamp(path)
+        def require_update(path):
+            current = output_stamp(path)
+            if not current or not current[-1] or current == before_save[path]:
+                raise RuntimeError('未确认结果已写入，保留 .ckt：' + path)
+        namespace['_portcut_before_save'] = remember
+        namespace['_portcut_require_update'] = require_update
         namespace['_portcut_call'] = call
         namespace['_portcut_progress'] = lambda text: message(b'P', text)
-        namespace['_portcut_closing'] = lambda: stream.sendall(b'X')
+        namespace['_portcut_closing'] = lambda: signal(b'X')
         try:
             exec(compile(code, '<Cadence port cut>', 'exec'), namespace)
-            completed()
+            release_guard()
+            signal(b'D')
         except Exception as exc:
-            message(b'E', type(exc).__name__ + (': ' + exc.strerror if isinstance(exc,OSError) and exc.strerror else ''))
+            # On failure native work may still be pending: keep the handle until process exit.
+            message(b'E', '%s: %s' % (type(exc).__name__, exc))
             raise
 
 
