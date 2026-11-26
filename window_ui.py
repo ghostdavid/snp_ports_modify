@@ -60,12 +60,12 @@ def prompt(owner, title, message, accept=None, large=False):
 def rewrite_tool(owner, open_files, service):
     from pathlib import Path
     from port_conversion import inspect, replace_header
-    top = tk.Toplevel(owner); top.withdraw(); top.title('端口注释转写')
+    top = tk.Toplevel(owner); top.withdraw(); top.title('S参数端口注释转换')
     top.columnconfigure((0,1),weight=1,uniform='comments'); top.rowconfigure(2,weight=1)
     previews = []; drafts = {}; current = -1
     matrix = tk.BooleanVar(top, False)
     path_text = tk.StringVar(top, '点击选择 S 参数文件…')
-    def log(text): service.record('端口注释转写：' + text)
+    def log(text): service.record('S参数端口注释转换：' + text)
     def notice(owner,title,message,*args):
         log(title + '：' + message)
         result = prompt(owner,title,message,*args)
@@ -74,7 +74,7 @@ def rewrite_tool(owner, open_files, service):
     def remember():
         if current >= 0 and previews[current].mode == 'convert':
             text = right.get('1.0','end-1c')
-            if text != drafts.get(current,previews[current].text): log(f'已编辑 {previews[current].path.name} 的转写内容')
+            if text != drafts.get(current,previews[current].text): log(f'已编辑 {previews[current].path.name} 的转换内容')
             drafts[current] = text
     def toggle():
         if not previews: return
@@ -159,7 +159,7 @@ def rewrite_tool(owner, open_files, service):
             if p.mode == 'convert':
                 try: validated_lines(p,text)
                 except ValueError as e:
-                    picker.current(i); show(); notice(top,'请检查转写内容',f'{p.path.name}\n{e}'); return
+                    picker.current(i); show(); notice(top,'请检查转换内容',f'{p.path.name}\n{e}'); return
         skipped = len(previews) - len(jobs)
         target = jobs[0][1].path.name if len(previews)==1 else f'覆盖 {len(jobs)} 个文件，跳过 {skipped} 个文件'
         if not notice(top,'确认覆盖原文件',f'{target}\n\n原文件将被覆盖，请先备份。','确认覆盖',True): return
@@ -173,7 +173,7 @@ def rewrite_tool(owner, open_files, service):
             drafts.pop(i,None)
         notice(top,'处理完成',f'已写入 {len(jobs)} 个文件，跳过 {skipped} 个文件。')
         show(); start.configure(state='disabled')
-    start=ttk.Button(toolbar,text='开始转写',command=save,state='disabled'); start.pack(side='right',padx=4)
+    start=ttk.Button(toolbar,text='开始转换',command=save,state='disabled'); start.pack(side='right',padx=4)
     center(top, owner, reference=(1130, 1018)); top.deiconify()
 
     return top

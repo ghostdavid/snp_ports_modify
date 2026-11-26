@@ -1,5 +1,6 @@
 import ctypes as c
 from ctypes import wintypes as w
+from pathlib import Path
 import tkinter as tk
 
 from runtime_jobs import ReadService
@@ -19,10 +20,11 @@ def run_app(root_type, main_type):
         if exists:
             kernel.SetEvent(handle); return
         root = root_type(); root.withdraw()
+        root.iconbitmap(default=str(Path(__file__).resolve().parent / 'assets' / 'portcut.ico'))
         service = ReadService(root)
         windows = {}
         def show(kind):
-            name = '主窗口' if kind == 'main' else '端口注释转写'
+            name = '主窗口' if kind == 'main' else 'S参数端口注释转换'
             service.record('打开' + name)
             window = windows.get(kind)
             if window and window.winfo_exists():

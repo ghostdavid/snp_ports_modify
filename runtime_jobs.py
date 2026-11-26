@@ -14,8 +14,8 @@ from hmac import compare_digest
 
 
 def bin_dirs():
-    roots = [os.environ.get('SIGRITY_EDA_DIR'), r'C:\Cadence\Sigrity2026.1', r'D:\Cadence\Sigrity2026.1']
-    return [Path(r.strip('"')) / 'tools' / 'bin' for r in roots if r]
+    root = os.environ.get('SIGRITY_EDA_DIR', '').strip().strip('"')
+    return [Path(root) / 'tools' / 'bin'] if root else []
 
 
 def default_exe():

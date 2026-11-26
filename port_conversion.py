@@ -262,7 +262,7 @@ def inspect(path, progress=None, *, read_matrix=False):
         notes.append(ads_columns(labels,n,options[0],matrix,order))
         notes.append('数字端口兼容主表；可直接转换或补充物理名称。'); rows.extend(f'! {k}' for k in range(1,n+1))
     else:
-        p.mode = 'none'; p.text = p.original; p.note = '未识别可转写的端口映射（只读）'
+        p.mode = 'none'; p.text = p.original; p.note = '未识别可转换的端口映射（只读）'
         return p
     if not read_matrix:
         notes.append('仅读取抬头，未核验频点。')

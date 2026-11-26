@@ -14,7 +14,7 @@ from windows_files import open_files
 from window_ui import center, prompt
 
 
-APP_TITLE = 'S参数端口裁剪工具 for Cadence Sigrity v2.0.4'
+APP_TITLE = 'S参数端口裁剪工具 for Cadence Sigrity v2.0.7'
 APP_ID = 'spara_portcut_sigrity'
 PORT_STATES = ('Port', 'Open', 'Short', 'Port Ref Z')
 
@@ -68,7 +68,7 @@ class LogWindow:
         self.run_button = ttk.Button(actions, text='开始运行', command=self.generate)
         if service.busy: self.run_button.configure(state='disabled')
         self.run_button.pack(side='left', padx=3)
-        ttk.Button(tools, text='端口注释转写', command=show_tool).pack(side='left', padx=3)
+        ttk.Button(tools, text='S参数端口注释转换', command=show_tool).pack(side='left', padx=3)
         readers = ttk.Frame(options)
         readers.grid(row=1, column=0, sticky='w')
         ttk.Label(readers, text='多线程数').pack(side='left')
