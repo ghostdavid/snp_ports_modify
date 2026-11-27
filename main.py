@@ -1,10 +1,9 @@
 import os
 import re
 import tempfile
-from dataclasses import dataclass, field
+from snp_scan import scan_file
 from app_host import run_app
 from runtime_jobs import bin_dirs, default_exe, cleanup_command
-from math import isfinite
 import tkinter as tk
 from pathlib import Path
 from tkinter import scrolledtext, ttk
@@ -14,7 +13,7 @@ from windows_files import open_files
 from window_ui import journal, prompt
 
 
-APP_TITLE = 'S参数端口批处理 for Cadence Sigrity v3.2.3'
+APP_TITLE = 'S参数端口批处理 for Cadence Sigrity v3.3.0'
 APP_ID = 'snp_ports_modify'
 PORT_STATES = ('Port', 'Open', 'Short', 'Port Ref Z')
 
@@ -265,7 +264,9 @@ class LogWindow:
             accepted = []
             for path, result in zip(files, results):
                 if isinstance(result, Exception): self.log(f'{path.name}：{result}', 'error')
-                else: accepted.append(path)
+                else:
+                    accepted.append(path)
+                    for note in result.notes: self.log(f'{path.name}：{note}')
             self.show_files(accepted)
         self.show_files([])
         self.service.batch(self.root, files, validated_scan, ready, self.set_status)
@@ -308,146 +309,19 @@ def parse_keywords(text):
     return groups
 
 
-@dataclass
-class PortRecord:
-    position: int
-    name: str
-
-
-@dataclass
-class PortScan:
-    ports: list = field(default_factory=list)
-    warnings: list = field(default_factory=list)
-    errors: list = field(default_factory=list)
-    options: str | None = None
-    matrix: str = 'full'
-    first_values: int | None = None
-    complete: bool = False
-    uncertain_boundary: bool = False
-
-
-def valid_binding(text, ports):
-    if not re.fullmatch(r'"[^"]+"(?:\s+"[^"]+"){10}', text):
-        return False
-    fields = re.findall(r'"([^"]+)"', text)
-    for i, index in enumerate(fields[7:]):
-        if not re.fullmatch(r'[0-9]+', index) or len(index) > 10 or int(index) >= len(ports):
-            return False
-        p = ports[int(index)]
-        if p.name != fields[3+i]:
-            return False
-    return True
-
-
-def extract_ports_from_sp(sp_file_path):
-    scan = PortScan()
-    section = 'before'
-    diff = False
-    version2 = network = False
-    with open(sp_file_path, encoding='utf-8-sig') as f:
-        for line_no, raw in enumerate(f, 1):
-            line = raw.strip()
-            if not line:
-                continue
-            if line.startswith('!'):
-                text = line[1:].strip()
-                if section == 'before' and text.startswith('Generated from:'):
-                    section = 'table'
-                    continue
-                metadata = re.match(r'(?:Port\s+[0-9]+\s*=|GNDNET\b|NETSLIST\b|Layout Workbench Version:|Computer Host Name:|TouchstoneFormatFlag\s*=|\.|Generated from:|")', text)
-                if section == 'table' and text and not metadata:
-                    if text.count('::') != 1 or not text.partition('::')[0].strip():
-                        scan.errors.append(f'行 {line_no}：不是 Cadence 端口注释。')
-                        continue
-                    scan.ports.append(PortRecord(len(scan.ports) + 1, text))
-                    continue
-                if section == 'table':
-                    section = 'after'
-                    scan.complete = True
-                if text == '.DiffChannels':
-                    diff = True
-                elif text == '.EndDiffChannels':
-                    diff = False
-                elif diff and not valid_binding(text, scan.ports):
-                    scan.warnings.append(f'行 {line_no}: 差分定义不可绑定，不改变主表。')
-                continue
-            if section == 'table':
-                scan.complete = True
-            section = 'after'
-            data = line.partition('!')[0].strip()
-            if data.startswith('#'):
-                scan.options = data
-                continue
-            if data.startswith('['):
-                key, _, value = data.partition(']')
-                key = key.lower()
-                version2 = True
-                if key == '[matrix format':
-                    scan.matrix = value.strip().lower()
-                elif key == '[network data':
-                    network = True
-                elif key in ('[noise data', '[end'):
-                    break
-                elif key == '[number of ports' and value.strip().isdigit() and int(value) != len(scan.ports):
-                    scan.errors.append('[Number of Ports] 与主表不符。')
-                continue
-            if version2 and not network:
-                continue
-            tokens = data.split()
-            # Cadence 成对排布：频率行是奇数列，续行是偶数列。不能用后缀预期值切点。
-            if scan.first_values is not None and len(tokens) % 2:
-                break
-            try:
-                valid = all(isfinite(float(t)) for t in tokens)
-            except ValueError:
-                valid = False
-            if not valid:
-                scan.errors.append(f'行 {line_no}: 首频点数值无法识别。')
-                break
-            if scan.first_values is None and not len(tokens) % 2:
-                more = any(row.partition('!')[0].strip() and not row.lstrip().startswith('[') for row in f)
-                if not more:
-                    scan.errors.append(f'行 {line_no}: 首频点末尾缺少配对数值。')
-                else:
-                    scan.uncertain_boundary = True
-                    scan.warnings.append(f'行 {line_no}: 非成对换行，首点边界未核验，仅按主表生成。')
-                break
-            if scan.first_values is None:
-                scan.first_values = len(tokens) - 1
-            else:
-                scan.first_values += len(tokens)
-    if diff:
-        scan.warnings.append('差分段缺少结束标记，不采用该段绑定。')
-    return scan
-
-
 def validated_scan(sp_path):
-    match = re.fullmatch(r'\.s([0-9]+)p', Path(sp_path).suffix, re.I)
-    if not match or not (n := int(match[1])): raise ValueError('请选择 .sNp 文件')
-    scan = extract_ports_from_sp(sp_path)
-    ports = [record.name for record in scan.ports]
-    if not scan.complete or not ports:
-        scan.errors.append('未找到有明确边界的 Cadence 主表。')
-    if n != len(ports):
-        scan.errors.append('后缀与主表数不符。')
-    expected = n*n if scan.matrix == 'full' else n*(n+1)//2
-    if scan.matrix not in ('full', 'upper', 'lower'):
-        scan.errors.append('未知矩阵格式。')
-        expected = None
-    actual = None if scan.first_values is None else scan.first_values // 2
-    opts = (scan.options or '').upper().split()
-    if not scan.options:
-        scan.errors.append('选项行缺失。')
-    elif any(param in opts for param in ('Y', 'Z', 'H', 'G')):
-        scan.errors.append('选项行声明的不是 S 参数。')
-    elif actual is None:
-        if not scan.uncertain_boundary and not scan.errors:
-            scan.warnings.append('首频点缺失，无法核验；按端口主表匹配关键词。')
-    elif not scan.uncertain_boundary and actual != expected:
-        scan.errors.append('首频点元素数不符或数据截断。')
-    scan.warnings.insert(0, f'后缀 {n}；主表 {len(ports)}；首频点复数预期 {expected}，实有 {actual if actual is not None else "未核验"}。')
-    if scan.errors:
-        raise ValueError(' '.join(scan.errors + scan.warnings[:1]))
+    scan = scan_file(sp_path, read_matrix=True)
+    errors = list(scan.errors)
+    if scan.vendor != 'cadence' or not scan.table_lines:
+        errors.append('未找到有明确边界的 Cadence 主表。')
+    elif not scan.count or scan.count != len(scan.names) or len(scan.table_lines) != scan.count:
+        errors.append('后缀与主表数不符。')
+    elif any(name.count('::') != 1 or not name.partition('::')[0].strip() for name in scan.names):
+        errors.append('主表存在非 Cadence 完整名，请先在转换页检查。')
+    if scan.first_status not in ('verified', 'absent'):
+        errors.append('首频点数据不完整或无法核验。')
+    if errors:
+        raise ValueError(' '.join([*errors, *scan.notes]))
     return scan
 
 
@@ -466,8 +340,8 @@ def build_clarity_block(sp_path, keywords, output_dir, log, hit='Port', miss='Op
         log(f'[跳过] {sp_filename}: 后缀端口数必须为正整数。', 'skip')
         return False
     scan = validated_scan(sp_path)
-    ports = [record.name for record in scan.ports]
-    for message in scan.warnings: log(message, 'info')
+    ports = scan.names
+    for message in scan.notes: log(message, 'info')
     if len(set(ports)) != n or any(',' in p for p in ports):
         log('完整名重复或含逗号，无法可靠指定裁剪端口。', 'skip'); return False
 

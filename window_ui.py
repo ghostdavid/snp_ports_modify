@@ -87,6 +87,12 @@ def rewrite_tool(owner, open_files, service):
     top.columnconfigure(0,weight=1); top.rowconfigure(2,weight=1)
     previews = []; drafts = {}; current = -1
     matrix = tk.BooleanVar(top, False)
+    clean = tk.BooleanVar(top, False)
+    applied = (False, False)
+    def options_enabled():
+        single = len(previews) == 1
+        switch.configure(state='normal' if single else 'disabled')
+        cleaner.configure(state='normal' if single and previews[0].scan.vendor == 'cadence' else 'disabled')
     def log(text):
         service.record('S参数端口注释转换：' + text)
         history.configure(state='normal'); history.insert('end', text+'\n'); history.see('end'); history.configure(state='disabled')
@@ -107,7 +113,7 @@ def rewrite_tool(owner, open_files, service):
         remember()
         try: load([p.path for p in previews], keep=True)
         except (ValueError,OSError) as e:
-            matrix.set(not matrix.get()); notice(top,'无法切换读取模式',str(e))
+            matrix.set(applied[0]); clean.set(applied[1]); notice(top,'无法切换读取模式',str(e))
     def choose():
         try:
             files = open_files(top, '选择 S 参数文件', str(previews[current].path.parent if previews else Path.cwd()), 'S 参数文件', '*.s*p', multiple=True)
@@ -119,30 +125,31 @@ def rewrite_tool(owner, open_files, service):
         nonlocal previews, current
         total = len(files)
         read_matrix = total == 1 and matrix.get()
-        previous_matrix = bool(keep and not read_matrix) if keep else matrix.get()
-        path.configure(state='disabled'); switch.configure(state='disabled'); start.configure(state='disabled')
-        picker.configure(state='disabled')
+        clean_data = keep and total == 1 and clean.get()
+        for widget in (path, switch, cleaner, start, picker): widget.configure(state='disabled')
         def work(filename):
-            return inspect(filename, read_matrix=read_matrix)
+            def progress(text): service.messages.put((top, log, f'{Path(filename).name}：{text}'))
+            return inspect(filename, read_matrix=read_matrix, clean_data=clean_data, progress=progress)
         def ready(batch):
-            nonlocal previews, current
+            nonlocal previews, current, applied
             errors = [f'{name}：{item}' for name,item in zip(files,batch) if isinstance(item,Exception)]
             path.configure(state='normal')
             picker.configure(state='readonly')
             if errors:
-                matrix.set(previous_matrix)
-                switch.configure(state='disabled' if len(previews)>1 else 'normal')
+                matrix.set(applied[0]); clean.set(applied[1]); options_enabled()
                 start.configure(state='normal' if any(p.mode!='none' for p in previews) else 'disabled')
                 if previews and previews[current].mode=='convert': right.configure(state='normal')
                 notice(top,'无法读取文件','\n'.join(errors)); return
             if not keep or batch[0].stamp != previews[0].stamp: drafts.clear()
             previews = batch; current = -1
-            if total > 1: matrix.set(False)
-            switch.configure(state='disabled' if total > 1 else 'normal')
+            applied = (read_matrix, clean_data)
+            matrix.set(read_matrix); clean.set(clean_data); options_enabled()
+            if total > 1:
+                for p in batch: log(f'{p.path}：{details(p)}')
             picker.configure(values=[f'{i+1}. {p.path.name}' for i,p in enumerate(batch)])
             picker.current(0); show()
         right.configure(state='disabled')
-        log(f'开始读取 {total} 个文件，矩阵读取：{read_matrix}')
+        log(f'开始读取 {total} 个文件；首频点核验：{"是" if read_matrix else "否"}；数据段注释清理：{"是" if clean_data else "否"}')
         service.batch(top, files, work, ready, log)
     def show(event=None):
         nonlocal current
@@ -159,8 +166,10 @@ def rewrite_tool(owner, open_files, service):
     path = ttk.Button(controls,text='加载S参数文件',command=choose); path.grid(row=0,column=0)
     picker = ttk.Combobox(controls,state='readonly'); picker.grid(row=0,column=1,sticky='ew')
     picker.bind('<<ComboboxSelected>>',show)
-    switch = ttk.Checkbutton(controls,text='读取矩阵数据',variable=matrix,command=toggle)
-    switch.grid(row=1,column=0,columnspan=3,sticky='w',pady=(4,0))
+    options = ttk.Frame(controls); options.grid(row=1,column=0,columnspan=3,sticky='w',pady=(4,0))
+    switch = ttk.Checkbutton(options,text='核验首频点（只读）',variable=matrix,command=toggle,state='disabled')
+    cleaner = ttk.Checkbutton(options,text='清理数据段整行注释（仅单个 Cadence 文件）',variable=clean,command=toggle,state='disabled')
+    switch.pack(side='left'); cleaner.pack(side='left',padx=8)
     summary = tk.StringVar(top)
     note = ttk.Label(top,textvariable=summary,justify='left',foreground='#864300',wraplength=680)
     note.grid(row=1,column=0,sticky='ew',padx=8)
@@ -193,14 +202,14 @@ def rewrite_tool(owner, open_files, service):
                     picker.current(i); show(); notice(top,'请检查转换内容',f'{p.path.name}\n{e}'); return
         skipped = len(previews) - len(jobs)
         target = jobs[0][1].path.name if len(previews)==1 else f'覆盖 {len(jobs)} 个文件，跳过 {skipped} 个文件'
-        report = '\n\n'.join(f'{i+1}. {p.path.name}（{"跳过" if p.mode == "none" else "覆盖"}）\n{details(p)}'
+        report = '\n\n'.join(f'{i+1}. {p.path}（{"跳过" if p.mode == "none" else "覆盖"}）\n{details(p)}'
                              for i,p in enumerate(previews))
         if not notice(top,'确认覆盖原文件',f'{target}\n原文件将被覆盖，请先备份。\n\n{report}','确认覆盖',True): return
         try: service.reserve(writes=[p.path for _, p, _ in jobs])
         except (OSError, ValueError) as e:
             notice(top, '文件占用', str(e)); return
         service.busy = True
-        for widget in (path, switch, start, picker, right): widget.configure(state='disabled')
+        for widget in (path, switch, cleaner, start, picker, right): widget.configure(state='disabled')
         def commit(_):
             for done, (_, preview, content) in enumerate(jobs):
                 try: replace_header(preview, content)
@@ -213,7 +222,7 @@ def rewrite_tool(owner, open_files, service):
             for i,p,text in jobs[:done]:
                 p.mode = 'none'; p.note = '已写入（只读）'; p.text = text; drafts.pop(i,None)
             path.configure(state='normal'); picker.configure(state='readonly')
-            switch.configure(state='normal' if len(previews)==1 else 'disabled')
+            options_enabled()
             if error: picker.current(jobs[done][0])
             show()
             if not error: start.configure(state='disabled')

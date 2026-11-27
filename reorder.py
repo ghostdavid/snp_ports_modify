@@ -8,18 +8,12 @@ from runtime_jobs import default_exe, bin_dirs, cleanup_command
 from window_ui import prompt, divider, journal
 from windows_files import open_files
 from port_conversion import stamp
+from port_names import sort_fields
 
 
 def natural(value):
     return (not value, tuple((1, int(part)) if part.isascii() and part.isdecimal() else (0, part.casefold())
                              for part in re.findall(r'[0-9]+|[^0-9]+', value)))
-
-
-def fields(name):
-    left, _, net = name.partition('::')
-    prefix = re.match(r'(?:Port[0-9]+_)+', left)
-    comp, sep, pin = left[prefix.end():].rpartition('_') if prefix else ('', '', '')
-    return (comp if sep and pin else '', net)
 
 
 @dataclass
@@ -117,9 +111,10 @@ class ReorderPage:
         def read(path):
             p = Path(path).resolve(strict=True); signature = stamp(p.stat()); scan = self.scan(p)
             if stamp(p.stat()) != signature: raise ValueError('读取期间文件发生变化')
-            names = tuple(port.name for port in scan.ports); pairs = [fields(n) for n in names]
-            if any(not comp or not net for comp, net in pairs): scan.warnings.append('缺失的器件名或网络名在该排序键内排最后。')
-            doc = Document(p,signature,names,tuple((natural(c),natural(n)) for c,n in pairs),scan.warnings,[])
+            names = tuple(scan.names); pairs = [sort_fields(name, k) for k, name in enumerate(names, 1)]
+            notes = list(scan.notes)
+            if any(not comp or not net for comp, net in pairs): notes.append('缺失的器件名或网络名在该排序键内排最后。')
+            doc = Document(p,signature,names,tuple((natural(c),natural(n)) for c,n in pairs),notes,[])
             doc.order = doc.sorted_order(priority); return doc
         def ready(results):
             self.docs = []
