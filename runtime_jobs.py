@@ -16,8 +16,8 @@ from hmac import compare_digest
 
 def cleanup_command(output, path):
     return (f'_portcut_require_update({str(output)!r})\ntry:\n    os.remove({str(path)!r})\nexcept FileNotFoundError:\n'
-            f'    _portcut_progress({("不存在，跳过 " + str(path))!r})\nelse:\n'
-            f'    _portcut_progress({("已删除 " + str(path))!r})')
+            f'    _portcut_progress({("Skipping missing file: " + str(path))!r})\nelse:\n'
+            f'    _portcut_progress({("Deleted " + str(path))!r})')
 
 
 def traced_commands(source):
@@ -70,7 +70,7 @@ def launch(exe, visible, source, report, stop, dispatched):
                     continue
                 if not compare_digest(proof, digest(key, b'client' + nonce)):
                     continue
-                data = source.encode('utf-8'); size = struct.pack('!Q', len(data))
+                data = source.encode('ascii', 'backslashreplace'); size = struct.pack('!Q', len(data))
                 conn.settimeout(60)
                 conn.sendall(size + digest(key, b'size' + nonce + size))
                 if receive(conn, 1) != b'G': raise RuntimeError('Cadence 未确认写入保护')

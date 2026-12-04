@@ -7,5 +7,5 @@ if not exist ".venv\Scripts\python.exe" (
 )
 ".venv\Scripts\python.exe" -m PyInstaller --clean --noconfirm main.spec
 if errorlevel 1 exit /b 1
-echo Output: %CD%\dist\snp_ports_modify-v3.3.0\snp_ports_modify-v3.3.0.exe
+echo Output: %CD%\dist\snp_ports_modify-v3.3.1\snp_ports_modify-v3.3.1.exe
 exit /b 0

@@ -13,7 +13,7 @@ from windows_files import open_files
 from window_ui import journal, prompt
 
 
-APP_TITLE = 'S参数端口批处理 for Cadence Sigrity v3.3.0'
+APP_TITLE = 'S参数端口批处理 for Cadence Sigrity v3.3.1'
 APP_ID = 'snp_ports_modify'
 PORT_STATES = ('Port', 'Open', 'Short', 'Port Ref Z')
 
@@ -404,8 +404,8 @@ def build_clarity_block(sp_path, keywords, output_dir, log, hit='Port', miss='Op
         save_code = f"_portcut_before_save({save_filepath!r})\ncurvedb.save_curve({save_dict_str})"
 
         # 交替追加，确保先生效矩阵裁剪，再保存文件
-        script_actions.append((f'{sp_filename}：裁剪 {kw}',reduction_code))
-        script_actions.append((f'保存 {save_filename}',save_code))
+        script_actions.append((f'Reduce {sp_filename} for {kw}',reduction_code))
+        script_actions.append((f'Save {save_filename}',save_code))
         saved_paths.append(save_filepath); network_paths.append(network_filepath)
 
     if valid_reduction_count == 0:
@@ -414,15 +414,15 @@ def build_clarity_block(sp_path, keywords, output_dir, log, hit='Port', miss='Op
 
     # 拼接最终脚本
     script_content = [
-        (f'载入 {sp_filename}',f"curvedb.load_curve_files([{source_expr}])"),
-        (f'准备 {sp_filename} 网络', "viewMgr = curvedb.get_view_manager()\nviewMgr.update_view({'Source' : 'S', 'Method' : 'Amplitude', 'XLog' : False, 'YLog' : True})\n" + f"network1 = curvedb.find_network({source_expr})")
+        (f'Load {sp_filename}',f"curvedb.load_curve_files([{source_expr}])"),
+        (f'Prepare network {sp_filename}', "viewMgr = curvedb.get_view_manager()\nviewMgr.update_view({'Source' : 'S', 'Method' : 'Amplitude', 'XLog' : False, 'YLog' : True})\n" + f"network1 = curvedb.find_network({source_expr})")
     ]
     # 插入交替绑定的动作
     script_content.extend(script_actions)
 
     for path in saved_paths:
-        script_content.append((f'关闭 {Path(path).name}',f"curvedb.close_curve_files([{path!r}])"))
-    script_content.append((f'关闭 {sp_filename}',f"curvedb.close_curve_files([{source_expr}])"))
+        script_content.append((f'Close {Path(path).name}',f"curvedb.close_curve_files([{path!r}])"))
+    script_content.append((f'Close {sp_filename}',f"curvedb.close_curve_files([{source_expr}])"))
     return script_content, saved_paths, network_paths
 
 
@@ -459,7 +459,7 @@ def run_main(win, sp_files, keywords, hit, miss):
             report(f'任务准备失败：{exc}'); finish(None)
     def prepare(results):
         claimed = {Path(p).resolve(): '本批输入' for p in sp_files}
-        steps = [('准备 Cadence 模块','import curvedb\nimport os')]; cleanup = []
+        steps = [('Import Cadence modules','import curvedb\nimport os')]; cleanup = []
         for path, result in zip(sp_files, results):
             win.log(path, 'file')
             if isinstance(result, Exception):
@@ -477,19 +477,19 @@ def run_main(win, sp_files, keywords, hit, miss):
                 steps.extend(commands); cleanup.extend(sidecars)
                 for output, sidecar in zip(saved, sidecars):
                     checked_target(sidecar, {Path(path).parent})
-                    steps.append((f'清理 {Path(sidecar).name}', cleanup_command(output, sidecar)))
+                    steps.append((f'Clean up {Path(sidecar).name}', cleanup_command(output, sidecar)))
         if not cleanup:
             report('没有有效裁剪，未启动 Cadence'); finish(None); return
         service.reserve(writes=[p for p in claimed if claimed[p] != '本批输入'])
         lines = []; total = len(steps)
         for index,(label,command) in enumerate(steps):
-            text = f'已完成 {index}/{total}，正在{label}'
+            text = f'Completed {index}/{total}. Next: {label}'
             lines.append(f'_portcut_progress({text!r})')
             lines.append(command)
-        lines.append(f"_portcut_progress('已完成 {total}/{total}')")
+        lines.append(f"_portcut_progress('Completed {total}/{total}')")
         if close:
             lines.append('try:\n    sigrity\nexcept NameError:\n    import sigrity')
-            lines.append("_portcut_progress('即将请求关闭过程 GUI')")
+            lines.append("_portcut_progress('Closing the Cadence GUI')")
         if close:
             lines.append('_portcut_closing()')
             lines.append('sigrity.exit(False)')

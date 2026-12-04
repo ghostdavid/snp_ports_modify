@@ -35,7 +35,7 @@ def output_stamp(path):
     except FileNotFoundError:
         return None
     if not stat.S_ISREG(info.st_mode) or getattr(info, 'st_file_attributes', 0) & 0x400:
-        raise ValueError('结果不是普通文件：' + path)
+        raise ValueError('Not a regular output file: ' + path)
     return info.st_dev, info.st_ino, info.st_mtime_ns, info.st_size
 
 
@@ -88,14 +88,14 @@ def execute_job(namespace):
         sequence = [0]
         def call(name, action):
             sequence[0] += 1
-            step = '\u6b65\u9aa4 %d %s' % (sequence[0], name)
-            message(b'P', step + ' \u5f00\u59cb')
+            step = 'Step %d %s' % (sequence[0], name)
+            message(b'P', step + ' started')
             try:
                 result = action()
             except Exception as exc:
-                message(b'P', '%s \u8fd4\u56de\u5f02\u5e38 %s: %s' % (step, type(exc).__name__, exc))
+                message(b'P', '%s raised %s: %s' % (step, type(exc).__name__, exc))
                 raise
-            message(b'P', '%s \u8fd4\u56de %r' % (step, result))
+            message(b'P', '%s returned %r' % (step, result))
             return result
         before_save = {}
         def remember(path):
@@ -103,7 +103,7 @@ def execute_job(namespace):
         def require_update(path):
             current = output_stamp(path)
             if not current or not current[-1] or current == before_save[path]:
-                raise RuntimeError('未确认结果已写入，保留 .ckt：' + path)
+                raise RuntimeError('Output update not confirmed; keeping .ckt: ' + path)
         namespace['_portcut_before_save'] = remember
         namespace['_portcut_require_update'] = require_update
         namespace['_portcut_call'] = call

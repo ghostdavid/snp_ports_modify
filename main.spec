@@ -21,7 +21,7 @@ exe = EXE(
     a.scripts,
     [],
     exclude_binaries=True,
-    name='snp_ports_modify-v3.3.0',
+    name='snp_ports_modify-v3.3.1',
     icon='assets/portcut.ico',
     debug=False,
     bootloader_ignore_signals=False,
@@ -37,5 +37,5 @@ coll = COLLECT(
     a.datas,
     strip=False,
     upx=False,
-    name='snp_ports_modify-v3.3.0',
+    name='snp_ports_modify-v3.3.1',
 )

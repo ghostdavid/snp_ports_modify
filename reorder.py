@@ -8,7 +8,7 @@ from runtime_jobs import default_exe, bin_dirs, cleanup_command
 from window_ui import prompt, divider, journal
 from windows_files import open_files
 from port_conversion import stamp
-from port_names import sort_fields
+from port_names import component_pattern, sort_fields
 
 
 def natural(value):
@@ -21,13 +21,13 @@ class Document:
     path: Path
     signature: tuple
     names: tuple
-    keys: tuple
     warnings: list
     order: list
 
-    def sorted_order(self, priority):
+    def sorted_order(self, priority, components=None):
         def key(i):
-            pair = self.keys[i]
+            comp, net = sort_fields(self.names[i], i+1, components)
+            pair = natural(comp), natural(net)
             return pair if priority == '器件名' else pair[::-1]
         return sorted(range(len(self.names)), key=key)
 
@@ -72,6 +72,11 @@ class ReorderPage:
         self.radios = []
         for label in ('器件名','网络名'):
             radio = ttk.Radiobutton(row,text=label,value=label,variable=self.priority,command=self.sort); radio.pack(side='left'); self.radios.append(radio)
+        ttk.Label(row,text='器件字段（逗号分隔）').pack(side='left', padx=(12,2))
+        self.components = tk.StringVar(root, 'BGA,DIE')
+        self.field_entry = ttk.Entry(row,textvariable=self.components,width=20)
+        self.field_entry.pack(side='left'); self.field_entry.bind('<Return>',lambda _: self.sort())
+        self.apply = ttk.Button(row,text='应用',command=self.sort); self.apply.pack(side='left')
         body = divider(root, 'vertical'); body.grid(row=3, sticky='nsew', padx=8, pady=4)
         lists = divider(body, 'horizontal'); body.add(lists, minsize=75, stretch='always')
         self.boxes = []
@@ -92,7 +97,7 @@ class ReorderPage:
 
     def hold(self, busy):
         self.service.busy = busy
-        for w in (self.load,*self.radios): w.configure(state='disabled' if busy else 'normal')
+        for w in (self.load,self.field_entry,self.apply,*self.radios): w.configure(state='disabled' if busy else 'normal')
         self.start.configure(state='disabled' if busy or not self.docs else 'normal'); self.drag_index = None
 
     def select(self,title,folder,label,pattern,multi=False):
@@ -107,15 +112,12 @@ class ReorderPage:
     def choose(self):
         paths = self.select('加载S参数文件',self.docs[0].path.parent if self.docs else Path.cwd(),'S 参数文件','*.s*p',True)
         if not paths: return
-        priority = self.priority.get(); self.hold(True)
+        priority = self.priority.get(); components = component_pattern(self.components.get()); self.hold(True)
         def read(path):
             p = Path(path).resolve(strict=True); signature = stamp(p.stat()); scan = self.scan(p)
             if stamp(p.stat()) != signature: raise ValueError('读取期间文件发生变化')
-            names = tuple(scan.names); pairs = [sort_fields(name, k) for k, name in enumerate(names, 1)]
-            notes = list(scan.notes)
-            if any(not comp or not net for comp, net in pairs): notes.append('缺失的器件名或网络名在该排序键内排最后。')
-            doc = Document(p,signature,names,tuple((natural(c),natural(n)) for c,n in pairs),notes,[])
-            doc.order = doc.sorted_order(priority); return doc
+            doc = Document(p,signature,tuple(scan.names),list(scan.notes),[])
+            doc.order = doc.sorted_order(priority, components); return doc
         def ready(results):
             self.docs = []
             for path, result in zip(paths,results):
@@ -135,13 +137,13 @@ class ReorderPage:
 
     def sort(self):
         if not self.docs: return
-        self.hold(True); priority = self.priority.get()
+        self.hold(True); priority = self.priority.get(); components = component_pattern(self.components.get())
         def ready(results):
             for doc, order in zip(self.docs,results):
                 if isinstance(order,Exception): self.service.record(str(order))
                 else: doc.order = order
             self.hold(False); self.render()
-        self.service.batch(self.root,self.docs,lambda d:d.sorted_order(priority),ready,lambda _:None)
+        self.service.batch(self.root,self.docs,lambda d:d.sorted_order(priority, components),ready,lambda _:None)
 
     def begin_drag(self,event):
         if self.docs and not self.service.busy: self.drag_index = event.widget.nearest(event.y)
@@ -178,7 +180,7 @@ class ReorderPage:
                 finish(None); return
             code = ['import curvedb', 'import os']
             for p, block in zip(inputs,results):
-                code.extend([f'_portcut_progress({("正在调整 " + p.name)!r})',block])
+                code.extend([f'_portcut_progress({("Reordering " + p.name)!r})',block])
             if close:
                 get_exit = 'try:\n    sigrity\nexcept NameError:\n    import sigrity'
                 code.extend([get_exit,'_portcut_closing()','sigrity.exit(False)'])
