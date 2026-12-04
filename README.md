@@ -26,6 +26,10 @@ Windows 中文图形工具：窗口顶部依次为端口注释转换、端口裁
 
 ![端口顺序调整页](docs/port-reorder.png)
 
+## 运行打包版（无需安装）
+
+取得完整发布目录后，双击其中与目录同名的 EXE 即可运行，无需安装 Python。EXE 必须与 `_internal/` 一起保留和分发，不要只复制 EXE。端口注释转换可独立使用；端口裁剪和顺序调整仍需满足上述 Cadence 软件与许可证要求。
+
 ## 从源码启动
 
 使用 Windows 上包含 Tcl/Tk 的 Python 3.14。运行代码只使用 Python 标准库，无第三方 pip 运行依赖；`requirements.txt` 记录依赖边界。不要通过 pip 安装 `tkinter` 或用同名第三方包替代 Cadence 的 `curvedb`。
