@@ -1,0 +1,6 @@
+/.local/
+/.verify/
+/dist/
+/build/
+/*.syso
+/.idea/

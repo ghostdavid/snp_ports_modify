@@ -1,0 +1,14 @@
+Public Suffix List
+The generated table in golang.org/x/net/publicsuffix is derived from the Public
+Suffix List (Mozilla Public License 2.0; see MPL-2.0.txt). Its corresponding
+upstream source is available at:
+https://github.com/publicsuffix/list/blob/d6c92f1bbb7433e5db7b8405c25d4035fb8ff376/public_suffix_list.dat
+The table generator and generated form are in golang.org/x/net v0.59.0:
+https://go.googlesource.com/net/+/refs/tags/v0.59.0/publicsuffix/
+
+Unicode data
+Unicode tables used in text processing originate with the Unicode Consortium.
+The Unicode license is included in Unicode.txt. Component source and
+component-specific terms are available at:
+https://github.com/go-text/typesetting/tree/v0.3.5
+https://go.googlesource.com/text/+/refs/tags/v0.43.0/
