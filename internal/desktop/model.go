@@ -7,20 +7,17 @@ import (
 	"github.com/egoist/mygo/ui"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
-	"snp_ports_modify_go/internal/cadence"
 	"snp_ports_modify_go/internal/files"
 	"snp_ports_modify_go/internal/jobs"
 	ts "snp_ports_modify_go/internal/touchstone"
 	"strings"
-	"sync"
 	"unicode/utf8"
 )
 
-const Title = "S参数端口批处理 for Cadence Sigrity"
+const Title = "S参数端口后处理 for Cadence Sigrity"
 
-var labels = []string{"端口注释转换", "端口裁剪", "端口自由切", "端口顺序调整"}
+var workTabs = [...]string{"端口注释转换", "端口批量裁剪", "端口自由切", "端口顺序调整"}
 
 type document struct {
 	path, label string
@@ -28,6 +25,7 @@ type document struct {
 	preview     *ts.Preview
 	draft       string
 	order       []int
+	portLabels  []string
 	width       float32
 }
 type page struct {
@@ -36,31 +34,34 @@ type page struct {
 	choices, inputs                           []string
 	choice                                    string
 	selected                                  int
-	exe, hit, miss                            string
-	visible, auto, clean, verify, matchCase   bool
+	hit, miss                                 string
+	clean, verify, matchCase                  bool
 	keywords, baseline, csv, priority, fields string
 	left, height                              float32
 	rows, right, logList                      ui.ListState
 	chosen                                    ui.Selection[int]
+	anchor, cursor                            int
 	logs                                      []string
 	logWidth                                  float32
 	busy                                      bool
 	stop                                      context.CancelFunc
 }
 type App struct {
-	win     *mygo.Window
-	tab     int
-	pages   [4]*page
-	claims  files.Claims
-	author  string
-	pool    chan struct{}
-	closing bool
+	win             *mygo.Window
+	tab             int
+	pages           [len(workTabs)]*page
+	claims          files.Claims
+	author, version string
+	settings        settings
+	pool            *workers
+	closing         bool
 }
 
 func New(author string) *App {
-	a := &App{author: author, pool: make(chan struct{}, min(32, runtime.GOMAXPROCS(0)+4))}
+	s := defaultSettings()
+	a := &App{author: author, version: mygo.App.Version(), settings: s, pool: newWorkers(s.threads)}
 	for i := range a.pages {
-		p := &page{id: i, exe: cadence.DefaultExe(), hit: "Port", miss: "Open", auto: true, clean: true, priority: "器件名", fields: "BGA,DIE", left: 50, height: 70}
+		p := &page{id: i, hit: "Port", miss: "Open", clean: true, priority: "器件名", fields: "BGA,DIE", left: 50, height: 70}
 		p.logList.FollowEnd = true
 		p.log("就绪")
 		a.pages[i] = p
@@ -104,7 +105,11 @@ func (p *page) directory() string {
 	v, _ := os.Getwd()
 	return v
 }
-func (p *page) resetLists() { p.rows = ui.ListState{}; p.right = ui.ListState{}; p.chosen.Clear() }
+func (p *page) resetLists() {
+	p.rows, p.right = ui.ListState{}, ui.ListState{}
+	p.chosen.Clear()
+	p.anchor, p.cursor = -1, -1
+}
 func (p *page) setDocs(ds []*document) {
 	p.docs = ds
 	p.inputs = p.paths()
@@ -134,15 +139,6 @@ func (a *App) pick(p *page, title, extension, name, dir string, multi bool) []st
 	}
 	return paths
 }
-func (a *App) chooseExe(p *page) {
-	dir := p.directory()
-	if filepath.IsAbs(p.exe) {
-		dir = filepath.Dir(p.exe)
-	}
-	if paths := a.pick(p, "选择 Cadence 执行程序", "exe", "应用程序", dir, false); len(paths) == 1 {
-		p.exe = paths[0]
-	}
-}
 func (a *App) chooseFiles(p *page) {
 	if p.busy {
 		return
@@ -152,12 +148,8 @@ func (a *App) chooseFiles(p *page) {
 		a.load(p, paths, false)
 	}
 }
-func (a *App) hold(p *page, reads, writes []string) bool {
+func (p *page) begin() bool {
 	if p.busy {
-		return false
-	}
-	if e := a.claims.Reserve(p.id, reads, writes); e != nil {
-		p.log(e.Error())
 		return false
 	}
 	p.busy = true
@@ -191,23 +183,20 @@ func readDoc(path string, id int, verify, clean bool, priority, fields string) (
 		}
 	}
 	d.path = d.scan.Path
-	for _, n := range d.scan.Names {
-		d.width = max(d.width, lineWidth(n)+64)
+	if id == 2 {
+		d.portLabels = make([]string, len(d.scan.Names))
+		for i, n := range d.scan.Names {
+			d.portLabels[i] = fmt.Sprintf("%d.  %s", i+1, n)
+		}
+	} else if id == 3 {
+		for _, n := range d.scan.Names {
+			d.width = max(d.width, lineWidth(n)+64)
+		}
 	}
 	return d, nil
 }
 func (a *App) load(p *page, paths []string, keep bool) {
-	if len(paths) == 0 {
-		return
-	}
-	if e := files.Distinct(paths); e != nil {
-		p.log(e.Error())
-		return
-	}
-	if !a.hold(p, paths, nil) {
-		if keep {
-			restoreOptions(p)
-		}
+	if len(paths) == 0 || !p.begin() {
 		return
 	}
 	verify, clean := len(paths) == 1 && p.verify, p.clean
@@ -216,15 +205,19 @@ func (a *App) load(p *page, paths []string, keep bool) {
 	go func() {
 		ds := make([]*document, len(paths))
 		errs := make([]error, len(paths))
-		var wg sync.WaitGroup
-		for i, path := range paths {
-			a.pool <- struct{}{}
-			wg.Go(func() {
-				defer func() { <-a.pool }()
-				ds[i], errs[i] = readDoc(path, id, verify, clean, priority, fields)
-			})
+		err := a.pool.do(func() error {
+			if err := files.Distinct(paths); err != nil {
+				return err
+			}
+			return a.claims.Reserve(id, paths, nil)
+		})
+		if err != nil {
+			a.win.Update(func() { p.log(err.Error()); restoreOptions(p); a.release(p) })
+			return
 		}
-		wg.Wait()
+		a.pool.each(len(paths), func(i int) {
+			ds[i], errs[i] = readDoc(paths[i], id, verify, clean, priority, fields)
+		})
 		a.win.Update(func() {
 			defer a.release(p)
 			failed := false
@@ -272,30 +265,47 @@ func restoreOptions(p *page) {
 	}
 }
 func (a *App) sort(p *page) {
-	if p.busy {
+	if len(p.docs) == 0 || !p.begin() {
 		return
 	}
-	for _, d := range p.docs {
-		v, e := ts.SortOrder(d.scan.Names, p.priority == "网络名", ts.Components(p.fields))
-		if e != nil {
-			p.log(e.Error())
-			return
-		}
-		d.order = v
-	}
-	p.resetLists()
-	if len(p.docs) > 0 {
-		p.log("已按" + p.priority + "重新排列所有文件")
-	}
+	docs, priority, fields := slices.Clone(p.docs), p.priority, ts.Components(p.fields)
+	go func() {
+		orders, errs := make([][]int, len(docs)), make([]error, len(docs))
+		a.pool.each(len(docs), func(i int) {
+			orders[i], errs[i] = ts.SortOrder(docs[i].scan.Names, priority == "网络名", fields)
+		})
+		a.win.Update(func() {
+			defer a.release(p)
+			for _, err := range errs {
+				if err != nil {
+					p.log(err.Error())
+					return
+				}
+			}
+			for i, d := range docs {
+				d.order = orders[i]
+			}
+			p.resetLists()
+			p.log("已按" + priority + "重新排列所有文件")
+		})
+	}()
 }
 func (a *App) openCSV(p *page) {
 	paths := a.pick(p, "加载关键词 CSV", "csv", "CSV 文件", p.directory(), false)
-	if len(paths) == 0 || !a.hold(p, paths, nil) {
+	if len(paths) == 0 || !p.begin() {
 		return
 	}
 	path := paths[0]
 	go func() {
-		text, e := jobs.ReadCSV(path)
+		var text string
+		e := a.pool.do(func() error {
+			if e := a.claims.Reserve(p.id, paths, nil); e != nil {
+				return e
+			}
+			var err error
+			text, err = jobs.ReadCSV(path)
+			return err
+		})
 		a.win.Update(func() {
 			defer a.release(p)
 			if e != nil {
@@ -338,12 +348,17 @@ func (a *App) saveCSV(p *page) {
 			path += ".csv"
 		}
 	}
-	if !a.hold(p, nil, []string{path}) {
+	if !p.begin() {
 		return
 	}
 	text := p.keywords
 	go func() {
-		e := jobs.SaveCSV(path, text, dirs)
+		e := a.pool.do(func() error {
+			if e := a.claims.Reserve(p.id, nil, []string{path}); e != nil {
+				return e
+			}
+			return jobs.SaveCSV(path, text, dirs)
+		})
 		a.win.Update(func() {
 			defer a.release(p)
 			if e != nil {

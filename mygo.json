@@ -2,9 +2,9 @@
   "name": "snp_ports_modify_go",
   "slug": "snp-ports-modify-go",
   "identifier": "local.sigrity.snpportsmodify",
-  "version": "4.1.0",
+  "version": "4.2.2",
   "license": "CC-BY-NC-SA-4.0",
   "icon": "assets/icon.png",
   "main": ".",
-  "windows": { "displayName": "S参数端口批处理 for Cadence Sigrity" }
+  "windows": { "displayName": "S参数端口后处理 for Cadence Sigrity" }
 }

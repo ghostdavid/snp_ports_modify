@@ -94,16 +94,35 @@ func expect(c net.Conn, b byte) error {
 	}
 	return nil
 }
-func Run(ctx context.Context, exe string, gui bool, p jobs.Plan, log func(string)) error {
-	if e := ValidExe(exe); e != nil {
-		return e
+
+type Options struct {
+	Exe, EntryDir      string
+	ShowGUI, AutoClose bool
+}
+
+type Task struct {
+	options  Options
+	data     []byte
+	closeGUI bool
+}
+
+func (o Options) Prepare(p jobs.Plan) (Task, error) {
+	o.Exe = strings.Trim(strings.TrimSpace(o.Exe), `"`)
+	if e := ValidExe(o.Exe); e != nil {
+		return Task{}, e
 	}
+	p.Close = o.ShowGUI && o.AutoClose
 	data, e := p.ASCII()
 	if e != nil || len(data) > 64<<20 {
-		return errors.New("任务过大或无法编码")
+		return Task{}, errors.New("任务过大或无法编码")
 	}
+	return Task{o, data, p.Close}, nil
+}
+
+func (task Task) Run(ctx context.Context, log func(string)) error {
+	exe, gui, data := task.options.Exe, task.options.ShowGUI, task.data
 	var key [32]byte
-	if _, e = rand.Read(key[:]); e != nil {
+	if _, e := rand.Read(key[:]); e != nil {
 		return e
 	}
 	l, e := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
@@ -111,7 +130,7 @@ func Run(ctx context.Context, exe string, gui bool, p jobs.Plan, log func(string
 		return e
 	}
 	defer l.Close()
-	file, e := entry()
+	file, e := entry(task.options.EntryDir)
 	if e != nil {
 		return fmt.Errorf("无法准备 Cadence 固定入口：%w", e)
 	}
@@ -239,7 +258,7 @@ func Run(ctx context.Context, exe string, gui bool, p jobs.Plan, log func(string
 					c.SetReadDeadline(time.Now().Add(30 * time.Second))
 					log("任务指令已执行，等待 Cadence 自动退出")
 				case 'D':
-					if p.Close && !closing {
+					if task.closeGUI && !closing {
 						return errors.New("未收到自动关闭确认")
 					}
 					if closing {

@@ -28,7 +28,7 @@ func makeBootstrap() ([]byte, error) {
 	return bytes.Replace(bootstrapTemplate, token, fmt.Appendf(nil, "%x", sha256.Sum256(bridge)), 1), nil
 }
 
-func cacheDir() (string, error) {
+func DefaultEntryDir() (string, error) {
 	root, err := os.UserCacheDir()
 	if err != nil {
 		return "", err
@@ -36,35 +36,43 @@ func cacheDir() (string, error) {
 	if !filepath.IsAbs(root) {
 		return "", errors.New("用户缓存路径不是绝对路径")
 	}
-	leaf := filepath.Join(root, "snp_ports_modify_go", "cadence")
-	var ensure func(string) error
-	ensure = func(dir string) error {
-		if parent := filepath.Dir(dir); parent != dir {
-			if err := ensure(parent); err != nil {
-				return err
-			}
-		}
-		u, err := windows.UTF16PtrFromString(dir)
-		if err != nil {
+	return filepath.Join(root, "snp_ports_modify_go", "cadence"), nil
+}
+
+func checkDir(dir, createFrom string) error {
+	if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir {
+		return fmt.Errorf("请选择有效的入口文件绝对目录：%s", dir)
+	}
+	if parent := filepath.Dir(dir); parent != dir {
+		if err := checkDir(parent, createFrom); err != nil {
 			return err
 		}
-		a, err := windows.GetFileAttributes(u)
-		if errors.Is(err, windows.ERROR_FILE_NOT_FOUND) && (dir == leaf || dir == filepath.Dir(leaf)) {
-			if err := os.Mkdir(dir, 0700); err != nil && !os.IsExist(err) {
-				return err
-			}
-			a, err = windows.GetFileAttributes(u)
-		}
-		if err != nil {
-			return fmt.Errorf("%s: %w", dir, err)
-		}
-		if a&windows.FILE_ATTRIBUTE_DIRECTORY == 0 || a&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-			return fmt.Errorf("不是普通缓存目录：%s", dir)
-		}
-		return nil
 	}
-	return leaf, ensure(leaf)
+	u, err := windows.UTF16PtrFromString(dir)
+	if err != nil {
+		return err
+	}
+	a, err := windows.GetFileAttributes(u)
+	if errors.Is(err, windows.ERROR_FILE_NOT_FOUND) && createFrom != "" && (dir == createFrom || filepath.Dir(dir) == createFrom) {
+		if err := os.Mkdir(dir, 0700); err != nil && !os.IsExist(err) {
+			return err
+		}
+		a, err = windows.GetFileAttributes(u)
+	}
+	if err != nil {
+		return fmt.Errorf("%s: %w", dir, err)
+	}
+	if a&windows.FILE_ATTRIBUTE_DIRECTORY == 0 || a&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+		return fmt.Errorf("入口路径包含非普通目录或链接：%s", dir)
+	}
+	return nil
 }
+
+func CheckEntryDir(dir string) error { return checkDir(dir, "") }
+
+var entryName = fmt.Sprintf("bootstrap-%x.py", sha256.Sum256(bootstrap))
+
+func EntryPath(dir string) string { return filepath.Join(dir, entryName) }
 
 // Keep a read-only, non-delete-sharing handle while Cadence opens the verified path.
 func openEntry(path string) (*os.File, error) {
@@ -96,15 +104,23 @@ func openEntry(path string) (*os.File, error) {
 	return f, nil
 }
 
-func entry() (*os.File, error) {
+func entry(dir string) (*os.File, error) {
 	if bootstrapErr != nil {
 		return nil, bootstrapErr
 	}
-	dir, err := cacheDir()
-	if err != nil {
+	var createFrom string
+	if dir == "" {
+		var err error
+		dir, err = DefaultEntryDir()
+		if err != nil {
+			return nil, err
+		}
+		createFrom = filepath.Dir(dir)
+	}
+	if err := checkDir(dir, createFrom); err != nil {
 		return nil, err
 	}
-	path := filepath.Join(dir, fmt.Sprintf("bootstrap-%x.py", sha256.Sum256(bootstrap)))
+	path := EntryPath(dir)
 	if f, err := openEntry(path); !os.IsNotExist(err) {
 		return f, err
 	}

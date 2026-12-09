@@ -6,169 +6,219 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
+
 	"snp_ports_modify_go/internal/cadence"
 	"snp_ports_modify_go/internal/files"
 	"snp_ports_modify_go/internal/jobs"
 	ts "snp_ports_modify_go/internal/touchstone"
-	"strings"
 )
 
-func (a *App) convert(p *page) {
-	if p.busy {
+type conversion struct {
+	doc      *document
+	draft    string
+	err      error
+	badDraft bool
+}
+
+func (c *conversion) check() {
+	d := c.doc
+	if d.preview.Mode == ts.NoChange {
 		return
 	}
-	var targets, lines []string
-	var work []*document
-	for i, d := range p.docs {
-		v := d.preview
-		action := "跳过"
-		if v.Mode != ts.NoChange {
-			if e := v.CheckDraft(d.draft); e != nil {
-				p.selected = i
-				p.choice = d.label
-				p.log(e.Error())
-				a.notify("请检查草稿", e.Error())
-				return
-			}
-			backup := files.Backup(d.path)
-			if e := files.CheckTarget(backup); e != nil {
-				p.log(e.Error())
-				return
-			}
-			if _, e := os.Lstat(backup); e == nil {
-				action = "直接替换，保留已有 " + filepath.Base(backup)
-			} else if os.IsNotExist(e) {
-				action = "原件改名为 " + filepath.Base(backup)
-			} else {
-				p.log(e.Error())
-				return
-			}
-			targets = append(targets, backup)
-			work = append(work, d)
-		}
-		lines = append(lines, fmt.Sprintf("%s\n%s\n%s", d.path, action, v.Note))
+	if c.err = d.preview.CheckDraft(c.draft); c.err != nil {
+		c.badDraft = true
+		return
 	}
-	if len(work) == 0 {
+	c.err = files.CheckTarget(files.Backup(d.path))
+}
+
+func (a *App) convert(p *page) {
+	if !p.hasWork() || !p.begin() {
 		return
 	}
 	paths := p.paths()
-	if e := files.Distinct(append(slices.Clone(paths), targets...)); e != nil {
-		p.log(e.Error())
-		return
-	}
-	for _, d := range work {
-		targets = append(targets, d.path)
-	}
-	if !a.hold(p, paths, targets) {
-		return
-	}
-	if !a.confirm("确认转换", strings.Join(lines, "\n\n"), "确认写回") {
-		p.log("已取消转换")
-		a.release(p)
-		return
+	checks := make([]conversion, len(p.docs))
+	for i, d := range p.docs {
+		checks[i] = conversion{doc: d, draft: d.draft}
 	}
 	go func() {
-		done := 0
-		notes := []string{}
+		a.pool.each(len(checks), func(i int) { checks[i].check() })
+		var work []conversion
+		var backups []string
 		var err error
-		for _, d := range work {
-			var backup bool
-			backup, err = d.preview.Write(d.draft)
-			if err != nil {
-				err = fmt.Errorf("%s：%w", d.path, err)
+		badDraft := -1
+		for i, c := range checks {
+			if err = c.err; err != nil {
+				if c.badDraft {
+					badDraft = i
+				}
 				break
 			}
-			done++
-			state := "保留已有备份"
-			if backup {
-				state = "已保留原件：" + filepath.Base(files.Backup(d.path))
+			if c.doc.preview.Mode != ts.NoChange {
+				work = append(work, c)
+				backups = append(backups, files.Backup(c.doc.path))
 			}
-			notes = append(notes, fmt.Sprintf("已写入 %d/%d：%s；%s", done, len(work), filepath.Base(d.path), state))
+		}
+		if err == nil {
+			err = a.pool.do(func() error {
+				if e := files.Distinct(append(slices.Clone(paths), backups...)); e != nil {
+					return e
+				}
+				writes := backups
+				for _, c := range work {
+					writes = append(writes, c.doc.path)
+				}
+				return a.claims.Reserve(p.id, paths, writes)
+			})
 		}
 		a.win.Update(func() {
-			defer a.release(p)
-			for i, d := range work[:done] {
-				d.preview.Mode = ts.NoChange
-				d.preview.Text = d.draft
-				d.preview.Note = "已写入（只读）"
-				p.log(notes[i])
-			}
 			if err != nil {
-				p.selected = slices.Index(p.docs, work[done])
-				p.choice = p.current().label
-				p.log("处理已停止：" + err.Error())
-			} else {
-				p.log(fmt.Sprintf("转换完成：%d 个文件", done))
+				p.log(err.Error())
+				if badDraft >= 0 {
+					p.selected, p.choice = badDraft, checks[badDraft].doc.label
+					a.notify("请检查草稿", err.Error())
+				}
+				a.release(p)
+				return
 			}
+			if !a.confirm("确认转换", "首次转换时，原文件名会在扩展名前追加 _backup；已有备份不会被覆盖。", "确认写回") {
+				p.log("已取消转换")
+				a.release(p)
+				return
+			}
+			go a.writeConversions(p, work)
 		})
 	}()
 }
+
+func (a *App) writeConversions(p *page, work []conversion) {
+	var notes []string
+	var err error
+	for i, c := range work {
+		var backup bool
+		err = a.pool.do(func() error {
+			var e error
+			backup, e = c.doc.preview.Write(c.draft)
+			return e
+		})
+		if err != nil {
+			err = fmt.Errorf("%s：%w", c.doc.path, err)
+			break
+		}
+		state := "保留已有备份"
+		if backup {
+			state = "已保留原件：" + filepath.Base(files.Backup(c.doc.path))
+		}
+		notes = append(notes, fmt.Sprintf("已写入 %d/%d：%s；%s", i+1, len(work), filepath.Base(c.doc.path), state))
+	}
+	a.win.Update(func() {
+		defer a.release(p)
+		for i, note := range notes {
+			c := work[i]
+			c.doc.preview.Mode = ts.NoChange
+			c.doc.preview.Text = c.draft
+			c.doc.preview.Note = "已写入（只读）"
+			p.log(note)
+		}
+		if err != nil {
+			p.selected = slices.Index(p.docs, work[len(notes)].doc)
+			p.choice = p.current().label
+			p.log("处理已停止：" + err.Error())
+		} else {
+			p.log(fmt.Sprintf("转换完成：%d 个文件", len(notes)))
+		}
+	})
+}
+
 func (a *App) run(p *page) {
 	if p.busy || len(p.docs) == 0 {
 		return
 	}
-	exe := strings.Trim(strings.TrimSpace(p.exe), `"`)
-	if e := cadence.ValidExe(exe); e != nil {
-		p.log(e.Error())
-		return
-	}
-	groups := jobs.Group(p.keywords)
-	if p.id == 1 && len(groups) == 0 {
-		p.log("请先输入检索关键词")
+	opts := a.settings.Options
+	opts.Exe = strings.Trim(strings.TrimSpace(opts.Exe), `"`)
+	if err := cadence.ValidExe(opts.Exe); err != nil {
+		p.log("请在「设置」中选择有效的 Cadence 执行程序")
 		return
 	}
 	var selected []int
 	if p.id == 2 {
-		for i := range p.chosen.All() {
-			selected = append(selected, i)
-		}
+		selected = slices.Collect(p.chosen.All())
 		if len(selected) == 0 {
 			p.log("请至少选择一个端口")
 			return
 		}
 	}
-	inputs := slices.Clone(p.inputs)
-	if !a.hold(p, inputs, nil) {
-		return
-	}
-	id, hit, miss, matchCase, visible, closeGUI := p.id, p.hit, p.miss, p.matchCase, p.visible, p.visible && p.auto
-	ds := slices.Clone(p.docs)
-	orders := make([][]int, len(ds))
-	for i, d := range ds {
-		orders[i] = slices.Clone(d.order)
-	}
+	p.begin()
+	inputs, ds := slices.Clone(p.inputs), slices.Clone(p.docs)
+	id, keywords, hit, miss, matchCase := p.id, p.keywords, p.hit, p.miss, p.matchCase
 	p.log("正在核对输入及整批输出路径")
 	go func() {
-		plan := jobs.Plan{Close: closeGUI}
-		var logs []string
-		var err error
-		for i, d := range ds {
-			var j jobs.Job
-			var notes []string
-			if err = d.scan.Stamp.Check(d.path); err != nil {
-				break
-			}
-			switch id {
-			case 1:
-				j, notes, err = jobs.Keywords(d.scan, groups, hit, miss, matchCase)
-				for _, line := range notes {
-					logs = append(logs, filepath.Base(d.path)+"："+line)
+		var groups [][]string
+		err := a.pool.do(func() error {
+			if id == 1 {
+				groups = jobs.Group(keywords)
+				if len(groups) == 0 {
+					return fmt.Errorf("请先输入检索关键词")
 				}
-			case 2:
-				j, err = jobs.Free(d.scan, selected, hit, miss)
-			case 3:
-				j, err = jobs.Reorder(d.scan, orders[i])
 			}
-			if err != nil {
-				break
+			return a.claims.Reserve(id, inputs, nil)
+		})
+		var plan jobs.Plan
+		var logs []string
+		if err == nil {
+			type result struct {
+				job   jobs.Job
+				notes []string
+				err   error
 			}
-			if len(j.Outputs) > 0 {
-				plan.Jobs = append(plan.Jobs, j)
+			results := make([]result, len(ds))
+			a.pool.each(len(ds), func(i int) {
+				d, r := ds[i], &results[i]
+				if r.err = d.scan.Stamp.Check(d.path); r.err != nil {
+					return
+				}
+				switch id {
+				case 1:
+					r.job, r.notes, r.err = jobs.Keywords(d.scan, groups, hit, miss, matchCase)
+				case 2:
+					r.job, r.err = jobs.Free(d.scan, selected, hit, miss)
+				case 3:
+					r.job, r.err = jobs.Reorder(d.scan, d.order)
+				}
+			})
+			for i, r := range results {
+				for _, line := range r.notes {
+					logs = append(logs, filepath.Base(ds[i].path)+"："+line)
+				}
+				if err = r.err; err != nil {
+					break
+				}
+				if len(r.job.Outputs) != 0 {
+					plan.Jobs = append(plan.Jobs, r.job)
+				}
 			}
 		}
-		var targets []string
+		var overwrite string
 		if err == nil {
-			targets, err = plan.Check(inputs)
+			err = a.pool.do(func() error {
+				targets, e := plan.Check(inputs)
+				if e != nil {
+					return e
+				}
+				if e = a.claims.Reserve(id, nil, targets); e != nil {
+					return e
+				}
+				if id == 2 {
+					out := plan.Jobs[0].Outputs[0].File
+					if _, e := os.Stat(out); e == nil {
+						overwrite = out
+					} else if !os.IsNotExist(e) {
+						return e
+					}
+				}
+				return nil
+			})
 		}
 		a.win.Update(func() {
 			for _, s := range logs {
@@ -179,26 +229,26 @@ func (a *App) run(p *page) {
 				a.release(p)
 				return
 			}
-			if e := a.claims.Reserve(id, nil, targets); e != nil {
-				p.log(e.Error())
+			if overwrite != "" && !a.confirm("覆盖已有裁切结果？", overwrite, "覆盖结果") {
+				p.log("已取消覆盖")
 				a.release(p)
 				return
-			}
-			if id == 2 {
-				out := plan.Jobs[0].Outputs[0].File
-				if _, e := os.Stat(out); e == nil && !a.confirm("覆盖已有裁切结果？", out, "覆盖结果") {
-					p.log("已取消覆盖")
-					a.release(p)
-					return
-				}
 			}
 			ctx, cancel := context.WithCancel(context.Background())
 			p.stop = cancel
 			go func() {
 				defer cancel()
-				_, e := plan.Check(inputs)
-				if e == nil {
-					e = cadence.Run(ctx, exe, visible, plan, func(msg string) { a.win.Update(func() { p.log(clipLog(msg)) }) })
+				var task cadence.Task
+				e := a.pool.do(func() error {
+					if _, e := plan.Check(inputs); e != nil {
+						return e
+					}
+					var e error
+					task, e = opts.Prepare(plan)
+					return e
+				})
+				if e == nil && ctx.Err() == nil {
+					e = task.Run(ctx, func(msg string) { a.win.Update(func() { p.log(clipLog(msg)) }) })
 				}
 				a.win.Update(func() {
 					if e != nil {

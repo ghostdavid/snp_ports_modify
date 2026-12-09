@@ -25,30 +25,52 @@ var theme = func() *ui.Theme {
 func (a *App) View(c *ui.Context) {
 	c.SetTheme(theme)
 	ui.Column(c).Fill().Padding(12).Gap(8).Children(func() {
-		ui.Tabs(c, &a.tab, labels...).FillWidth()
-		p := a.pages[a.tab]
-		ui.Column(c.Key(a.tab)).Grow(1).MinHeight(0).Gap(7).Children(func() {
-			a.toolbar(c, p)
-			if d := p.current(); d != nil && p.id == 0 {
-				ui.Text(c, d.preview.Note).FontSize(12).TextColor(ui.Hex("#744916")).MaxHeight(90)
+		tabs := ui.TabsBase(c, &a.tab, len(workTabs)+1)
+		tabs.List.FillWidth().Gap(4).Children(func() {
+			for i, label := range workTabs {
+				a.tabLabel(c, tabs, i, label)
 			}
-			ui.SplitVerticalPercent(c, &p.height, func() { a.content(c, p) }, func() { a.journal(c, p) }).Grow(1).FillWidth().SplitLimits(ui.SplitLimits{FirstMin: 75, SecondMin: 60}).SplitReset(70)
+			ui.Box(c).Grow(1)
+			a.tabLabel(c, tabs, len(workTabs), "设置")
 		})
-		if a.author != "" {
-			ui.Row(c).Justify(ui.End).Children(func() { ui.Text(c, a.author).FontSize(11).TextColor(theme.TextMuted) })
+		settingsTab := a.tab == len(workTabs)
+		if settingsTab {
+			a.settingsView(c.Key("settings"))
+		} else {
+			p := a.pages[a.tab]
+			ui.Column(c.Key(a.tab)).Grow(1).MinHeight(0).Gap(7).Children(func() {
+				a.toolbar(c, p)
+				if d := p.current(); d != nil && p.id == 0 {
+					ui.Text(c, d.preview.Note).FontSize(12).TextColor(ui.Hex("#744916")).MaxHeight(90)
+				}
+				ui.SplitVerticalPercent(c, &p.height, func() { a.content(c, p) }, func() { a.journal(c, p) }).Grow(1).FillWidth().SplitLimits(ui.SplitLimits{FirstMin: 75, SecondMin: 60}).SplitReset(70)
+			})
+		}
+		if a.author != "" || settingsTab {
+			ui.Row(c).Justify(ui.End).Gap(16).Children(func() {
+				if a.author != "" {
+					ui.Text(c, a.author).FontSize(12).TextColor(theme.TextMuted)
+				}
+				if settingsTab {
+					ui.Text(c, "版本：v"+a.version).FontSize(12).TextColor(theme.TextMuted)
+				}
+			})
 		}
 	})
 }
 func action(c *ui.Context, title string, disabled bool, fn func()) {
 	ui.Button(c, title).Disabled(disabled).OnClick(fn)
 }
-func (a *App) toolbar(c *ui.Context, p *page) {
-	if p.id != 0 {
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			action(c, "选择 Cadence 执行程序", p.busy, func() { a.chooseExe(p) })
-			ui.TextInput(c, &p.exe).Grow(1).MinWidth(80).Disabled(p.busy).Label("Cadence 程序路径").Placeholder("选择或输入 Cadence EXE 路径")
-		})
+func (a *App) tabLabel(c *ui.Context, tabs ui.TabsParts, i int, label string) {
+	tab := tabs.Tab(i).Label(label).Padding(8, 12).Radius(theme.Radius).TextColor(theme.TextMuted)
+	if i == a.tab {
+		tab.Background(theme.Accent).TextColor(theme.AccentText).FontWeight(600)
+	} else if tab.Hovered() {
+		tab.Background(theme.SurfaceHover)
 	}
+	tab.Children(func() { ui.Text(c, label).SingleLine() })
+}
+func (a *App) toolbar(c *ui.Context, p *page) {
 	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 		action(c, "加载 S 参数文件", p.busy, func() { a.chooseFiles(p) })
 		if p.id == 1 {
@@ -97,8 +119,12 @@ func (a *App) toolbar(c *ui.Context, p *page) {
 			ui.Select(c, &p.hit, jobs.States).Width(108).Label(hit + "属性").Disabled(p.busy)
 			ui.Text(c, miss)
 			ui.Select(c, &p.miss, jobs.States).Width(108).Label(miss + "属性").Disabled(p.busy)
-			ui.Box(c).Width(12)
-			a.debug(c, p)
+			if p.id == 1 {
+				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+					ui.Text(c, "1、同一行被检索命中的端口将裁剪至同一S参数中，不同行被检索命中的端口则裁剪至独立的不同S参数中").FontSize(12).TextColor(theme.TextMuted)
+					ui.Text(c, "2、关键词匹配使用通配符，包含匹配需要在关键词前后加 *，否则无法命中").FontSize(12).TextColor(theme.TextMuted)
+				})
+			}
 		})
 	} else {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
@@ -111,15 +137,8 @@ func (a *App) toolbar(c *ui.Context, p *page) {
 				a.sort(p)
 			}
 			action(c, "应用", p.busy, func() { a.sort(p) })
-			ui.Box(c).Width(6)
-			a.debug(c, p)
 		})
 	}
-}
-func (a *App) debug(c *ui.Context, p *page) {
-	ui.Text(c, "开发调试").TextColor(theme.TextMuted).FontSize(12)
-	ui.Checkbox(c, &p.visible, "显示 GUI").Disabled(p.busy)
-	ui.Checkbox(c, &p.auto, "自动关闭 GUI").Disabled(p.busy || !p.visible)
 }
 func pane(c *ui.Context, title string, header, body func()) {
 	ui.Column(c).Fill().Padding(8).Gap(6).Clip().Background(theme.Surface).Border(1, theme.Border).Radius(5).Children(func() {
@@ -157,7 +176,7 @@ func (a *App) content(c *ui.Context, p *page) {
 	if p.id == 2 {
 		pane(c, "端口注释", func() {
 			ui.Text(c, fmt.Sprintf("已选 %d 行 · Ctrl 多选 / Shift 连选", p.chosen.Len())).TextColor(theme.TextMuted).FontSize(12)
-		}, func() { p.rows.Selection = &p.chosen; a.portList(c, p, d, false, true) })
+		}, func() { freePorts(c, p, d) })
 		return
 	}
 	ui.SplitPercent(c, &p.left, func() {
@@ -180,7 +199,7 @@ func (a *App) content(c *ui.Context, p *page) {
 				}
 			})
 		case 3:
-			pane(c, "原始端口顺序", nil, func() { a.portList(c, p, d, false, false) })
+			pane(c, "原始端口顺序", nil, func() { a.portList(c, p, d, false) })
 		}
 	}, func() {
 		switch p.id {
@@ -209,11 +228,11 @@ func (a *App) content(c *ui.Context, p *page) {
 				})
 			})
 		case 3:
-			pane(c, "调整后端口顺序（可拖动）", nil, func() { a.portList(c, p, d, true, false) })
+			pane(c, "调整后端口顺序（可拖动）", nil, func() { a.portList(c, p, d, true) })
 		}
 	}).Fill().SplitLimits(ui.SplitLimits{FirstMin: 110, SecondMin: 110}).SplitReset(50)
 }
-func (a *App) portList(c *ui.Context, p *page, d *document, right, number bool) {
+func (a *App) portList(c *ui.Context, p *page, d *document, right bool) {
 	state := &p.rows
 	if right {
 		state = &p.right
@@ -229,11 +248,7 @@ func (a *App) portList(c *ui.Context, p *page, d *document, right, number bool) 
 		if right {
 			row = d.order[i]
 		}
-		s := d.scan.Names[row]
-		if number {
-			return fmt.Sprintf("%d.  %s", i+1, s)
-		}
-		return s
+		return d.scan.Names[row]
 	}
 	state.Label = name
 	if right && d != nil && !p.busy {
@@ -249,7 +264,7 @@ func (a *App) journal(c *ui.Context, p *page) {
 	ui.Column(c).Fill().Gap(4).Padding(6).Background(ui.Hex("#000000")).Radius(5).Children(func() {
 		ui.Text(c, "状态日志").TextColor(ui.Hex("#9bbcc2")).FontSize(12).Bold()
 		scrollPane(c, func() ui.Element {
-			return ui.List(c, &p.logList, len(p.logs), func(i int) { ui.Text(c, p.logs[i]).NoWrap().Padding(1, 5).FontSize(13).TextColor(ui.Hex("#e3eff1")) }).RowWidth(p.logWidth)
+			return ui.List(c, &p.logList, len(p.logs), func(i int) { ui.Text(c, p.logs[i]).NoWrap().Padding(1, 5).FontSize(13).TextColor(ui.Hex("#e3eff1")) }).RowWidth(p.logWidth).PaddingBottom(theme.ScrollbarStyle.TrackWidth).PaddingRight(theme.ScrollbarStyle.TrackWidth)
 		})
 	})
 }
