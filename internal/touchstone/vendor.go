@@ -113,6 +113,8 @@ func (s *Scan) cadence(cs []string, markers []int) {
 		s.fail("Cadence 来源标记缺失或重复")
 		return
 	}
+	priorErrors := len(s.Errors)
+	standardNames := true
 	s.Source[markers[0]] = true
 	for i := markers[0] + 1; i < len(cs); i++ {
 		b := cs[i]
@@ -120,10 +122,10 @@ func (s *Scan) cadence(cs []string, markers []int) {
 			break
 		}
 		k := len(s.Names) + 1
-		if b != strconv.Itoa(k) {
-			if _, _, e := Fields(b, k, nil); e != nil {
-				s.fail("第 %d 行：%s", i+1, e)
-			}
+		if b == strconv.Itoa(k) || !utf8.ValidString(b) {
+			standardNames = false
+		} else if _, _, e := Fields(b, k, nil); e != nil {
+			s.fail("第 %d 行：%s", i+1, e)
 		}
 		s.Names = append(s.Names, b)
 		s.Rows = append(s.Rows, i)
@@ -152,6 +154,7 @@ func (s *Scan) cadence(cs []string, markers []int) {
 	if in {
 		s.fail("差分段缺少结束标记")
 	}
+	s.standardCadencePorts = standardNames && len(s.Errors) == priorErrors
 }
 func (s *Scan) ansys(cs []string) {
 	names := map[int]string{}

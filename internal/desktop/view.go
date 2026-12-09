@@ -62,11 +62,14 @@ func action(c *ui.Context, title string, disabled bool, fn func()) {
 	ui.Button(c, title).Disabled(disabled).OnClick(fn)
 }
 func (a *App) tabLabel(c *ui.Context, tabs ui.TabsParts, i int, label string) {
-	tab := tabs.Tab(i).Label(label).Padding(8, 12).Radius(theme.Radius).TextColor(theme.TextMuted)
-	if i == a.tab {
-		tab.Background(theme.Accent).TextColor(theme.AccentText).FontWeight(600)
-	} else if tab.Hovered() {
-		tab.Background(theme.SurfaceHover)
+	tab := tabs.Tab(i).Label(label).Padding(8, 12).Radius(theme.Radius)
+	switch {
+	case i == a.tab:
+		tab.Background(theme.Accent).Border(1, theme.Accent).TextColor(theme.AccentText).FontWeight(600)
+	case tab.Hovered():
+		tab.Background(theme.SurfaceHover).Border(1, theme.Accent).TextColor(theme.Text)
+	default:
+		tab.Background(ui.Hex("#e4ecef")).Border(1, ui.Hex("#788e96")).TextColor(theme.Text)
 	}
 	tab.Children(func() { ui.Text(c, label).SingleLine() })
 }

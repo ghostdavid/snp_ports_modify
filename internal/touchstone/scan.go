@@ -31,6 +31,7 @@ type Scan struct {
 	Rows                         []int
 	Errors, Notes                []string
 	Numeric                      bool
+	standardCadencePorts         bool
 	scalars                      int64
 }
 
@@ -372,11 +373,8 @@ func Validated(path string) (*Scan, error) {
 	if s.First != "verified" && s.First != "absent" {
 		s.fail("首频点不完整或无法核验")
 	}
-	for i, n := range s.Names {
-		if _, _, e := Fields(n, i+1, nil); e != nil {
-			s.fail("%s；请先在转换页检查", e)
-			break
-		}
+	if !s.standardCadencePorts {
+		s.Errors = slices.Insert(s.Errors, 0, "端口注释不是 Cadence 标准格式，请先在「端口注释转换」中转换，再重新加载")
 	}
 	if len(s.Errors) > 0 {
 		return nil, errors.New(strings.Join(s.Errors, "；"))
