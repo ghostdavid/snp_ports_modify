@@ -33,7 +33,6 @@ func (a *App) View(c *ui.Context) {
 			ui.Box(c).Grow(1)
 			a.tabLabel(c, tabs, len(workTabs), "设置")
 		})
-		ui.Divider(c).Background(ui.Hex("#91aab3"))
 		if a.tab == len(workTabs) {
 			a.settingsView(c.Key("settings"))
 		} else {

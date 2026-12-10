@@ -8,7 +8,7 @@ import (
 const aboutTitle = "关于"
 
 func (a *App) showAbout() {
-	body := mygo.App.Name() + " v" + mygo.App.Version() + "\n以下是许可证和第三方调用声明\n\n" +
+	body := "软件版本：v" + mygo.App.Version() + "\n以下是许可证和第三方调用声明\n\n" +
 		"端口批量裁切、端口自由切和端口顺序调整会调用本机安装的 Cadence Sigrity 及其 curvedb 接口。" +
 		"Cadence Sigrity 不随本工具分发，使用这些功能需要相应的有效许可证。端口注释转换不调用 Cadence。\n\n" + a.licenses
 	var win *mygo.Window
