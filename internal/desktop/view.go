@@ -26,14 +26,14 @@ func (a *App) View(c *ui.Context) {
 	c.SetTheme(theme)
 	ui.Column(c).Fill().Padding(12).Gap(8).Children(func() {
 		tabs := ui.TabsBase(c, &a.tab, len(workTabs)+1)
-		tabs.List.FillWidth().Padding(5, 8).Gap(4).
-			Background(ui.Hex("#d5e4e9")).Border(1, ui.Hex("#91aab3")).Radius(5).Children(func() {
+		tabs.List.FillWidth().PaddingX(8).Gap(4).Children(func() {
 			for i, label := range workTabs {
 				a.tabLabel(c, tabs, i, label)
 			}
 			ui.Box(c).Grow(1)
 			a.tabLabel(c, tabs, len(workTabs), "设置")
 		})
+		ui.Divider(c).Background(ui.Hex("#91aab3"))
 		if a.tab == len(workTabs) {
 			a.settingsView(c.Key("settings"))
 		} else {
@@ -141,10 +141,13 @@ func pane(c *ui.Context, title string, header, body func()) {
 		body()
 	})
 }
-func scrollPane(c *ui.Context, content func() ui.Element) {
+func listPane(c *ui.Context, content func() ui.Element) {
+	scrollPane(c, content).Border(1, theme.Border)
+}
+func scrollPane(c *ui.Context, content func() ui.Element) ui.Element {
 	frame := ui.Column(c).Grow(1).MinHeight(0).MinWidth(0).FillWidth().Clip()
 	pos := ui.Local(frame, "scroll", func() ui.ScrollState { return ui.ScrollState{} })
-	frame.Children(func() {
+	return frame.Children(func() {
 		content().Grow(1).MinHeight(0).FillWidth().KeepScrollbars(true).TrackScroll(pos)
 		// MyGo supplies the draggable tracks for overflowing axes. Keep the idle tracks visible too.
 		ui.Box(c).Absolute().Top(0).Bottom(0).Left(0).Right(0).IgnoreInput(true).Draw(func(p *ui.Painter, r ui.Rect) {
@@ -213,7 +216,7 @@ func (a *App) content(c *ui.Context, p *page) {
 				for _, v := range p.docs {
 					w = max(w, lineWidth(filepath.Base(v.path)))
 				}
-				scrollPane(c, func() ui.Element {
+				listPane(c, func() ui.Element {
 					return ui.List(c, &p.right, len(p.docs), func(i int) { ui.Text(c, filepath.Base(p.docs[i].path)).NoWrap().Padding(4, 6).Tooltip(p.docs[i].path) }).RowWidth(w)
 				})
 			})
@@ -246,14 +249,14 @@ func (a *App) portList(c *ui.Context, p *page, d *document, right bool) {
 	} else {
 		state.Reorder = nil
 	}
-	scrollPane(c.Key(d), func() ui.Element {
+	listPane(c.Key(d), func() ui.Element {
 		return ui.List(c, state, n, func(i int) { ui.Text(c, name(i)).NoWrap().Padding(4, 6) }).RowWidth(w).Disabled(p.busy)
 	})
 }
 func (a *App) journal(c *ui.Context, p *page) {
 	ui.Column(c).Fill().Gap(4).Padding(6).Background(ui.Hex("#000000")).Radius(5).Children(func() {
 		ui.Text(c, "状态日志").TextColor(ui.Hex("#9bbcc2")).FontSize(12).Bold()
-		scrollPane(c, func() ui.Element {
+		listPane(c, func() ui.Element {
 			return ui.List(c, &p.logList, len(p.logs), func(i int) { ui.Text(c, p.logs[i]).NoWrap().Padding(1, 5).FontSize(13).TextColor(ui.Hex("#e3eff1")) }).RowWidth(p.logWidth).PaddingBottom(theme.ScrollbarStyle.TrackWidth).PaddingRight(theme.ScrollbarStyle.TrackWidth)
 		})
 	})

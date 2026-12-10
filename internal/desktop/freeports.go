@@ -26,7 +26,7 @@ func (p *page) choosePort(i int, mods ui.Modifiers) {
 }
 
 func freePorts(c *ui.Context, p *page, d *document) {
-	scrollPane(c.Key(d), func() ui.Element {
+	listPane(c.Key(d), func() ui.Element {
 		track := theme.ScrollbarStyle.TrackWidth
 		list := ui.ScrollHorizontal(c).Column().Wrap().AlignContent(ui.Start).AlignItems(ui.Stretch).GapX(10).Padding(0, track, track, 0).
 			Role(ui.RoleList).Label("端口注释列表").Multiselectable(true).Focusable().Disabled(p.busy)
