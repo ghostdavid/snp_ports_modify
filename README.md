@@ -1,7 +1,5 @@
 # S参数端口后处理 for Cadence Sigrity
 
-<img src="assets/portcut.svg" alt="端口后处理" width="64" height="64">
-
 `snp_ports_modify` · **v4.3.4** · Windows x64
 
 用四个独立的工作页处理 Touchstone（`.sNp`）文件：转换端口注释、按关键词成组裁切、按所选行自由裁切、调整矩阵端口顺序。**仅转换注释不需要 Cadence，也不需要安装 Python。** 两种裁切和顺序调整必须使用支持 `-py`、提供 `curvedb` 且许可证可用的 Cadence Sigrity 程序。不要用同名 pip 包代替它。
