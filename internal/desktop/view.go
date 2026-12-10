@@ -52,7 +52,7 @@ func (a *App) View(c *ui.Context) {
 
 func pageSurface(root ui.Element, title string) ui.Element {
 	return root.Role(ui.RoleTabPanel).Label(title).Grow(1).MinHeight(0).FillWidth().
-		Background(theme.Surface).Border(1, theme.Border).Radius(5)
+		Background(theme.Surface).Radius(5)
 }
 
 func action(c *ui.Context, title string, disabled bool, fn func()) {
@@ -131,7 +131,7 @@ func (a *App) toolbar(c *ui.Context, p *page) {
 	})
 }
 func pane(c *ui.Context, title string, header, body func()) {
-	ui.Column(c).Fill().Padding(8).Gap(6).Clip().Background(theme.Surface).Border(1, theme.Border).Radius(5).Children(func() {
+	ui.Column(c).Fill().Padding(8).Gap(6).Clip().Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Gap(5).Children(func() {
 			ui.Text(c, title).Bold().MaxLines(1).Grow(1)
 			if header != nil {
