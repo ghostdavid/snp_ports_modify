@@ -33,8 +33,7 @@ func (a *App) View(c *ui.Context) {
 			ui.Box(c).Grow(1)
 			a.tabLabel(c, tabs, len(workTabs), "设置")
 		})
-		settingsTab := a.tab == len(workTabs)
-		if settingsTab {
+		if a.tab == len(workTabs) {
 			a.settingsView(c.Key("settings"))
 		} else {
 			p := a.pages[a.tab]
@@ -46,16 +45,7 @@ func (a *App) View(c *ui.Context) {
 				ui.SplitVerticalPercent(c, &p.height, func() { a.content(c, p) }, func() { a.journal(c, p) }).Grow(1).FillWidth().SplitLimits(ui.SplitLimits{FirstMin: 75, SecondMin: 60}).SplitReset(70)
 			})
 		}
-		if a.author != "" || settingsTab {
-			ui.Row(c).Justify(ui.End).Gap(16).Children(func() {
-				if a.author != "" {
-					ui.Text(c, a.author).FontSize(12).TextColor(theme.TextMuted)
-				}
-				if settingsTab {
-					ui.Text(c, "版本：v"+a.version).FontSize(12).TextColor(theme.TextMuted)
-				}
-			})
-		}
+		ui.Button(c, a.aboutLabel).AlignSelf(ui.End).Padding(4, 12).Tooltip(aboutTitle).OnClick(a.showAbout)
 	})
 }
 func action(c *ui.Context, title string, disabled bool, fn func()) {
@@ -74,32 +64,32 @@ func (a *App) tabLabel(c *ui.Context, tabs ui.TabsParts, i int, label string) {
 	tab.Children(func() { ui.Text(c, label).SingleLine() })
 }
 func (a *App) toolbar(c *ui.Context, p *page) {
-	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-		action(c, "加载 S 参数文件", p.busy, func() { a.chooseFiles(p) })
+	ui.Row(c).Justify(ui.Start).Gap(8).AlignItems(ui.Center).Children(func() {
 		if p.id == 1 {
-			action(c, "加载 CSV", p.busy, func() { a.openCSV(p) })
-			action(c, "保存检索关键词", p.busy, func() { a.saveCSV(p) })
+			ui.Column(c).AlignItems(ui.Start).MinWidth(0).Shrink(1).Gap(2).Children(func() {
+				ui.Text(c, "1、同一行命中的端口裁切到同一份 S 参数文件，不同行分别生成独立文件。").FontSize(12).TextColor(theme.TextMuted)
+				ui.Text(c, "2、关键词默认匹配全名；包含匹配请在前后加通配符 *，如 *TX*。").FontSize(12).TextColor(theme.TextMuted)
+			})
 		}
-		if p.id == 0 || p.id == 3 {
+		action(c, loadSParams, p.busy, func() { a.chooseFiles(p) })
+		switch p.id {
+		case 0, 3:
 			sel := ui.Select(c, &p.choice, p.choices).Grow(1).MinWidth(60).Label("当前文件").Disabled(len(p.choices) == 0 || p.busy)
 			if sel.Changed() {
 				p.selected = slices.Index(p.choices, p.choice)
 				p.resetLists()
 			}
-		} else {
-			if p.id == 2 && p.current() != nil {
-				ui.Text(c, filepath.Base(p.current().path)).MaxLines(1)
-			}
-			ui.Box(c).Grow(1)
-		}
-		run := []string{"开始转换", "开始运行", "裁切", "开始调整"}[p.id]
-		ui.PrimaryButton(c, run).Disabled(p.busy || !p.hasWork()).OnClick(func() {
 			if p.id == 0 {
-				a.convert(p)
-			} else {
-				a.run(p)
+				ui.PrimaryButton(c, "开始转换").Disabled(p.busy || !p.hasWork()).OnClick(func() { a.convert(p) })
 			}
-		})
+		case 1:
+			action(c, "加载 CSV", p.busy, func() { a.openCSV(p) })
+			action(c, "保存检索关键词", p.busy, func() { a.saveCSV(p) })
+		case 2:
+			if d := p.current(); d != nil {
+				ui.Text(c, filepath.Base(d.path)).MaxLines(1)
+			}
+		}
 	})
 	if p.id == 0 {
 		ui.Row(c).Gap(16).Children(func() {
@@ -112,8 +102,10 @@ func (a *App) toolbar(c *ui.Context, p *page) {
 		})
 		return
 	}
-	if p.id == 1 || p.id == 2 {
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+	ui.Row(c).Justify(ui.Start).Gap(8).AlignItems(ui.Center).Children(func() {
+		run := [...]string{"开始运行", "裁切", "开始调整"}[p.id-1]
+		ui.PrimaryButton(c, run).Disabled(p.busy || !p.hasWork()).OnClick(func() { a.run(p) })
+		if p.id == 1 || p.id == 2 {
 			hit, miss := "命中端口", "未命中端口"
 			if p.id == 2 {
 				hit, miss = "选中端口", "未选中端口"
@@ -122,15 +114,7 @@ func (a *App) toolbar(c *ui.Context, p *page) {
 			ui.Select(c, &p.hit, jobs.States).Width(108).Label(hit + "属性").Disabled(p.busy)
 			ui.Text(c, miss)
 			ui.Select(c, &p.miss, jobs.States).Width(108).Label(miss + "属性").Disabled(p.busy)
-			if p.id == 1 {
-				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-					ui.Text(c, "1、同一行被检索命中的端口将裁剪至同一S参数中，不同行被检索命中的端口则裁剪至独立的不同S参数中").FontSize(12).TextColor(theme.TextMuted)
-					ui.Text(c, "2、关键词匹配使用通配符，包含匹配需要在关键词前后加 *，否则无法命中").FontSize(12).TextColor(theme.TextMuted)
-				})
-			}
-		})
-	} else {
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+		} else {
 			ui.Text(c, "排序优先")
 			if ui.Select(c, &p.priority, []string{"器件名", "网络名"}).Width(96).Disabled(p.busy).Changed() {
 				a.sort(p)
@@ -140,8 +124,8 @@ func (a *App) toolbar(c *ui.Context, p *page) {
 				a.sort(p)
 			}
 			action(c, "应用", p.busy, func() { a.sort(p) })
-		})
-	}
+		}
+	})
 }
 func pane(c *ui.Context, title string, header, body func()) {
 	ui.Column(c).Fill().Padding(8).Gap(6).Clip().Background(theme.Surface).Border(1, theme.Border).Radius(5).Children(func() {

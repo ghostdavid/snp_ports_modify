@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"log"
 	"os"
+	"strings"
 
 	"github.com/egoist/mygo"
 	"snp_ports_modify_go/internal/desktop"
@@ -23,12 +24,17 @@ func main() {
 		}
 		return
 	}
-	var info struct{ Version string }
+	var info struct{ Name, Version string }
 	if err := json.Unmarshal(manifest, &info); err != nil {
 		log.Fatal(err)
 	}
+	mygo.App.SetName(info.Name)
 	mygo.App.SetVersion(info.Version)
-	if err := desktop.Run(credit(), icon); err != nil {
+	var licenses strings.Builder
+	if err := writeLicenses(&licenses); err != nil {
+		log.Fatal(err)
+	}
+	if err := desktop.Run(credit(), strings.ReplaceAll(licenses.String(), "\r\n", "\n"), icon); err != nil {
 		log.Fatal(err)
 	}
 }

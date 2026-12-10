@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" role="img" aria-labelledby="title">
-  <title id="title">端口裁剪：从 S 参数矩阵中取出子矩阵</title>
+  <title id="title">端口裁切：从 S 参数矩阵中取出子矩阵</title>
   <rect width="128" height="128" fill="#ffffff"/>
   <rect x="16" y="16" width="64" height="64" rx="14" fill="#253465"/>
   <rect x="29" y="29" width="15" height="15" rx="4" fill="#ffffff"/>

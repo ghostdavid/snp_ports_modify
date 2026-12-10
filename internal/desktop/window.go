@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-func Run(author string, icon []byte) error {
+func Run(author, licenses string, icon []byte) error {
 	h, exists, e := cadence.Instance()
 	if e != nil {
 		return e
@@ -18,7 +18,7 @@ func Run(author string, icon []byte) error {
 		return nil
 	}
 	defer windows.CloseHandle(h)
-	a := New(author)
+	a := New(author, licenses)
 	mygo.App.WhenReady(func() {
 		if active, e := cadence.WriterActive(); active || e != nil {
 			msg := "上一次 Cadence 任务仍可能写入文件。请等对应进程结束后再打开本程序。"

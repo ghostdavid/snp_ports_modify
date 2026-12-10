@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"github.com/egoist/mygo"
@@ -16,8 +17,9 @@ import (
 )
 
 const Title = "S参数端口后处理 for Cadence Sigrity"
+const loadSParams = "加载 S 参数"
 
-var workTabs = [...]string{"端口注释转换", "端口批量裁剪", "端口自由切", "端口顺序调整"}
+var workTabs = [...]string{"端口注释转换", "端口批量裁切", "端口自由切", "端口顺序调整"}
 
 type document struct {
 	path, label string
@@ -47,19 +49,19 @@ type page struct {
 	stop                                      context.CancelFunc
 }
 type App struct {
-	win             *mygo.Window
-	tab             int
-	pages           [len(workTabs)]*page
-	claims          files.Claims
-	author, version string
-	settings        settings
-	pool            *workers
-	closing         bool
+	win                  *mygo.Window
+	tab                  int
+	pages                [len(workTabs)]*page
+	claims               files.Claims
+	aboutLabel, licenses string
+	settings             settings
+	pool                 *workers
+	closing              bool
 }
 
-func New(author string) *App {
+func New(author, licenses string) *App {
 	s := defaultSettings()
-	a := &App{author: author, version: mygo.App.Version(), settings: s, pool: newWorkers(s.threads)}
+	a := &App{aboutLabel: cmp.Or(author, aboutTitle), licenses: licenses, settings: s, pool: newWorkers(s.threads)}
 	for i := range a.pages {
 		p := &page{id: i, hit: "Port", miss: "Open", clean: true, priority: "器件名", fields: "BGA,DIE", left: 50, height: 70}
 		p.logList.FollowEnd = true
@@ -143,7 +145,7 @@ func (a *App) chooseFiles(p *page) {
 	if p.busy {
 		return
 	}
-	paths := a.pick(p, "加载 S 参数文件", "s*p", "S 参数文件", p.directory(), p.id != 2)
+	paths := a.pick(p, loadSParams, "s*p", "S 参数文件", p.directory(), p.id != 2)
 	if len(paths) > 0 {
 		a.load(p, paths, false)
 	}
@@ -332,7 +334,7 @@ func (a *App) saveCSV(p *page) {
 			dirs = append(dirs, filepath.Dir(d.path))
 		}
 		if len(dirs) == 0 {
-			p.log("请先加载 S 参数文件以确定新 CSV 目录")
+			p.log("请先点「" + loadSParams + "」选择文件，以确定新 CSV 的保存目录")
 			return
 		}
 		var e error
