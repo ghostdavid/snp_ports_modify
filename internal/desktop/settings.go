@@ -56,7 +56,7 @@ func (a *App) setThreads(n int) {
 
 func (a *App) settingsView(c *ui.Context) {
 	s := &a.settings
-	ui.Scroll(c).Grow(1).FillWidth().MinHeight(0).Padding(16).Gap(12).Background(theme.Surface).Border(1, theme.Border).Radius(5).Children(func() {
+	pageSurface(ui.Scroll(c), "设置").Padding(16).Gap(12).Children(func() {
 		ui.Text(c, "Cadence").Bold()
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			action(c, "选择 Cadence 执行程序", false, a.chooseExe)

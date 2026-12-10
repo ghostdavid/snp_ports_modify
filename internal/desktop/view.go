@@ -26,7 +26,8 @@ func (a *App) View(c *ui.Context) {
 	c.SetTheme(theme)
 	ui.Column(c).Fill().Padding(12).Gap(8).Children(func() {
 		tabs := ui.TabsBase(c, &a.tab, len(workTabs)+1)
-		tabs.List.FillWidth().Gap(4).Children(func() {
+		tabs.List.FillWidth().Padding(5, 8).Gap(4).
+			Background(ui.Hex("#d5e4e9")).Border(1, ui.Hex("#91aab3")).Radius(5).Children(func() {
 			for i, label := range workTabs {
 				a.tabLabel(c, tabs, i, label)
 			}
@@ -37,7 +38,7 @@ func (a *App) View(c *ui.Context) {
 			a.settingsView(c.Key("settings"))
 		} else {
 			p := a.pages[a.tab]
-			ui.Column(c.Key(a.tab)).Grow(1).MinHeight(0).Gap(7).Children(func() {
+			pageSurface(ui.Column(c.Key(a.tab)), workTabs[a.tab]).Padding(6, 8).Gap(7).Children(func() {
 				a.toolbar(c, p)
 				if d := p.current(); d != nil && p.id == 0 {
 					ui.Text(c, d.preview.Note).FontSize(12).TextColor(ui.Hex("#744916")).MaxHeight(90)
@@ -48,6 +49,12 @@ func (a *App) View(c *ui.Context) {
 		ui.Button(c, a.aboutLabel).AlignSelf(ui.End).Padding(4, 12).Tooltip(aboutTitle).OnClick(a.showAbout)
 	})
 }
+
+func pageSurface(root ui.Element, title string) ui.Element {
+	return root.Role(ui.RoleTabPanel).Label(title).Grow(1).MinHeight(0).FillWidth().
+		Background(theme.Surface).Border(1, theme.Border).Radius(5)
+}
+
 func action(c *ui.Context, title string, disabled bool, fn func()) {
 	ui.Button(c, title).Disabled(disabled).OnClick(fn)
 }
@@ -65,12 +72,6 @@ func (a *App) tabLabel(c *ui.Context, tabs ui.TabsParts, i int, label string) {
 }
 func (a *App) toolbar(c *ui.Context, p *page) {
 	ui.Row(c).Justify(ui.Start).Gap(8).AlignItems(ui.Center).Children(func() {
-		if p.id == 1 {
-			ui.Column(c).AlignItems(ui.Start).MinWidth(0).Shrink(1).Gap(2).Children(func() {
-				ui.Text(c, "1、同一行命中的端口裁切到同一份 S 参数文件，不同行分别生成独立文件。").FontSize(12).TextColor(theme.TextMuted)
-				ui.Text(c, "2、关键词默认匹配全名；包含匹配请在前后加通配符 *，如 *TX*。").FontSize(12).TextColor(theme.TextMuted)
-			})
-		}
 		action(c, loadSParams, p.busy, func() { a.chooseFiles(p) })
 		switch p.id {
 		case 0, 3:
@@ -79,12 +80,13 @@ func (a *App) toolbar(c *ui.Context, p *page) {
 				p.selected = slices.Index(p.choices, p.choice)
 				p.resetLists()
 			}
-			if p.id == 0 {
-				ui.PrimaryButton(c, "开始转换").Disabled(p.busy || !p.hasWork()).OnClick(func() { a.convert(p) })
-			}
 		case 1:
 			action(c, "加载 CSV", p.busy, func() { a.openCSV(p) })
 			action(c, "保存检索关键词", p.busy, func() { a.saveCSV(p) })
+			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+				ui.Text(c, "1、同一行命中的端口裁切到同一份 S 参数文件，不同行分别生成独立文件。").FontSize(12).TextColor(theme.TextMuted)
+				ui.Text(c, "2、关键词默认匹配全名；包含匹配请在前后加通配符 *，如 *TX*。").FontSize(12).TextColor(theme.TextMuted)
+			})
 		case 2:
 			if d := p.current(); d != nil {
 				ui.Text(c, filepath.Base(d.path)).MaxLines(1)
@@ -92,7 +94,8 @@ func (a *App) toolbar(c *ui.Context, p *page) {
 		}
 	})
 	if p.id == 0 {
-		ui.Row(c).Gap(16).Children(func() {
+		ui.Row(c).Justify(ui.Start).Gap(16).AlignItems(ui.Center).Children(func() {
+			ui.PrimaryButton(c, "开始转换").Disabled(p.busy || !p.hasWork()).OnClick(func() { a.convert(p) })
 			if ui.Checkbox(c, &p.verify, "核验首频点（只读）").Disabled(p.busy || len(p.docs) != 1).Changed() {
 				a.load(p, p.paths(), true)
 			}
